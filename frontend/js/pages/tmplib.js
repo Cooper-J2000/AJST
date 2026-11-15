@@ -229,7 +229,7 @@ function _renderLibrary() {
       <td><span class="badge ${cls}" title="${esc(_staleTitle(t.stale_because))}">${label}</span></td>
       <td class="text-nowrap">
         ${canRebuild ? `<button class="sp-btn-ghost py-0 tl-rebuild" data-id="${esc(t.id)}" title="按当前 manifest+CSV 重建面：重算指纹、域内率与 Δμ。stale 模板必须重建才恢复预测">重建</button>` : ''}
-        ${canDelete ? `<button class="sp-btn-ghost sp-danger py-0 tl-delete" data-id="${esc(t.id)}" title="删除模板">删除</button>` : ''}
+        ${canDelete ? `<button class="sp-btn-ghost sp-warning py-0 tl-delete" data-id="${esc(t.id)}" title="删除模板">删除</button>` : ''}
       </td></tr>`;
   }).join('');
   _refreshBatchButton();
@@ -1025,7 +1025,7 @@ function _step4HTML() {
     ${summary}
     <div class="d-flex gap-2 align-items-center">
       <button class="sp-btn-ghost" id="tlBack3" ${_wiz.building ? 'disabled' : ''}>← 上一步</button>
-      <button class="btn btn-danger" id="tlBuild" ${_wiz.building ? 'disabled' : ''}>
+      <button class="btn btn-warning" id="tlBuild" ${_wiz.building ? 'disabled' : ''}>
         ${_wiz.building ? '建面中…（1–3 s）' : '建面'}</button>
     </div>
     <div id="tlBuildErr" class="small mt-2"></div>

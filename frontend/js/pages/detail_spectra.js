@@ -188,7 +188,7 @@ export async function initSpectraTab(tid, redshift) {
              title="下载光谱文本（波长Å 流量 [误差]）" onclick="event.stopPropagation()"><i class="bi bi-download"></i></a>
           <a class="sp-btn-ghost py-0 px-1" href="#/tools/specphot/${s.id}" title="在「光谱 × 滤光片」工作台装载该谱（仅装载，不自动计算）" onclick="event.stopPropagation()"><i class="bi bi-rulers"></i></a>
           ${authed && !isChild ? `<button class="sp-btn-ghost py-0 px-1" title="生成/重新生成银河系消光改正谱" onclick="gextCorrectSpectrum(${s.id})"><i class="bi bi-stars"></i></button>` : ''}
-          ${admin ? `<button class="sp-btn-ghost sp-danger py-0 px-1" title="删除该光谱" onclick="deleteSpectrum(${s.id})"><i class="bi bi-trash"></i></button>` : ''}
+          ${admin ? `<button class="sp-btn-ghost sp-warning py-0 px-1" title="删除该光谱" onclick="deleteSpectrum(${s.id})"><i class="bi bi-trash"></i></button>` : ''}
         </td>
       </tr>${remarks ? `
       <tr id="specRem_${s.id}" style="display:none">

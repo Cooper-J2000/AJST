@@ -687,7 +687,7 @@ function renderFitList() {
     return `<div class="d-flex align-items-center gap-2 mb-1">
       <span style="display:inline-block;width:24px;border-top:2px dashed ${fit.color}"></span>
       <span>${FIT_MODEL_NAMES[fit.model] || fit.model} · ${esc(fit.band)} · 拟合[${sciFormat(toChartT(fit.tmin))}, ${sciFormat(toChartT(fit.tmax))}]s${prange} · ${ptxt} · N=${fit.N}</span>
-      <button class="sp-btn-ghost sp-danger py-0 px-1" onclick="removeLCFit(${i})" title="删除该拟合"><i class="bi bi-trash"></i></button>
+      <button class="sp-btn-ghost sp-warning py-0 px-1" onclick="removeLCFit(${i})" title="删除该拟合"><i class="bi bi-trash"></i></button>
     </div>`;
   }).join('');
 }

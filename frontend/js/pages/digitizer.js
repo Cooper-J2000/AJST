@@ -71,7 +71,7 @@ export async function render() {
               <button class="sp-seg-item" data-mode="delete">删除点</button>
             </div>
             <button class="sp-btn-ghost ms-1" id="dgzUndo"><i class="bi bi-arrow-counterclockwise"></i> 撤销</button>
-            <button class="sp-btn-ghost sp-danger" id="dgzClearDs">清空当前集</button>
+            <button class="sp-btn-ghost sp-warning" id="dgzClearDs">清空当前集</button>
             <button class="sp-btn-ghost ms-auto" id="dgzFit">重置视图</button>
           </div>
           <div class="card-body p-1">
@@ -127,7 +127,7 @@ export async function render() {
             <div class="sp-muted mb-1" id="dgzRoiInfo">未框选：自动提取作用于全图</div>
             <div class="d-flex gap-1">
               <button class="sp-btn-ghost" id="dgzRoiClear" disabled>取消框选</button>
-              <button class="sp-btn-ghost sp-danger" id="dgzRoiDel" disabled>删除框内点（当前集）</button>
+              <button class="sp-btn-ghost sp-warning" id="dgzRoiDel" disabled>删除框内点（当前集）</button>
             </div>
           </div>
         </div>
@@ -838,7 +838,7 @@ function renderDsList() {
       <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${ds.color}"></span>
       <input class="form-control form-control-sm dgz-ds-name" data-id="${ds.id}" value="${esc(ds.name)}" style="width:90px" onclick="event.stopPropagation()">
       <span class="small text-secondary">${ds.points.length} 点</span>
-      <button class="sp-btn-ghost sp-danger py-0 px-1 ms-auto dgz-ds-del" data-id="${ds.id}" title="删除该数据集" onclick="event.stopPropagation()"><i class="bi bi-x"></i></button>
+      <button class="sp-btn-ghost sp-warning py-0 px-1 ms-auto dgz-ds-del" data-id="${ds.id}" title="删除该数据集" onclick="event.stopPropagation()"><i class="bi bi-x"></i></button>
     </div>`).join('');
   box.querySelectorAll('.dgz-ds-row').forEach(row => {
     row.addEventListener('click', () => {

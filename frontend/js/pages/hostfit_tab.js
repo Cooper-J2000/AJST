@@ -311,7 +311,7 @@ function renderPhotRows() {
         <option value="n" ${p.gext_corr === false ? 'selected' : ''}>否（未改正）</option>
       </select></td>
       <td><input type="text" class="form-control form-control-sm hf-phot" data-i="${i}" data-f="source" value="${esc(p.source)}" style="width:90px"></td>
-      <td><button class="sp-btn-ghost sp-danger py-0 px-1 hf-phot-del" data-i="${i}" title="删除行"><i class="bi bi-x"></i></button></td>
+      <td><button class="sp-btn-ghost sp-warning py-0 px-1 hf-phot-del" data-i="${i}" title="删除行"><i class="bi bi-x"></i></button></td>
     </tr>`;
   }).join('');
 
@@ -871,7 +871,7 @@ function renderJobs() {
               <td class="text-nowrap">
                 ${j.status === 'done' ? `<button class="sp-btn-ghost py-0 px-1 hf-view" data-jobid="${j.id}">查看结果</button>` : ''}
                 ${isAdmin() && ['done', 'failed', 'interrupted'].includes(j.status)
-                  ? `<button class="sp-btn-ghost sp-danger py-0 px-1 hf-del" data-jobid="${j.id}" title="删除"><i class="bi bi-trash"></i></button>` : ''}
+                  ? `<button class="sp-btn-ghost sp-warning py-0 px-1 hf-del" data-jobid="${j.id}" title="删除"><i class="bi bi-trash"></i></button>` : ''}
               </td>
             </tr>
           `).join('')}

@@ -77,7 +77,7 @@ export function renderAnchors(el, ctx) {
         ? '<span class="badge bg-secondary">源表</span>'
         : '<span class="badge bg-info text-dark">手加</span>'}</td>
       <td class="small text-secondary">${esc(r.note || '')}</td>
-      <td>${r._readonly ? '' : `<button class="sp-btn-ghost sp-danger py-0 px-1 sp-adel" data-mi="${r._mi}">删除</button>`}</td>
+      <td>${r._readonly ? '' : `<button class="sp-btn-ghost sp-warning py-0 px-1 sp-adel" data-mi="${r._mi}">删除</button>`}</td>
     </tr>`;
   }).join('');
 

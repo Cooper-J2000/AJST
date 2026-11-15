@@ -346,7 +346,7 @@ export async function render(tid) {
                 <button class="sp-btn-ghost" onclick="lcColPanelToggle()" title="勾选要显示的列"><i class="bi bi-layout-three-columns"></i> 列显示</button>
                 <button class="sp-btn-ghost" id="lcUploadBtn" style="display:none" onclick="lcUploadShow()"><i class="bi bi-upload"></i> 上传数据表</button>
                 <button class="sp-btn-ghost" id="lcAddBtn" style="display:none" onclick="lcAddNewRow()"><i class="bi bi-plus-circle"></i> 添加记录</button>
-                <button class="sp-btn-ghost sp-danger" id="lcDelBtn" style="display:none" onclick="lcDeleteSelected()"><i class="bi bi-trash"></i> 删除勾选</button>
+                <button class="sp-btn-ghost sp-warning" id="lcDelBtn" style="display:none" onclick="lcDeleteSelected()"><i class="bi bi-trash"></i> 删除勾选</button>
               </div>
             </div>
             <div class="card-body p-0">

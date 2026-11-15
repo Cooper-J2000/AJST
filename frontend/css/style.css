@@ -289,7 +289,7 @@ body {
   border-color: var(--text-secondary);
   color: var(--text-primary);
 }
-/* 警告色描边按钮（银消改正）在两主题下的可读性 */
+/* 危险操作用橙色；红色仅保留给错误与失败状态。 */
 .btn-outline-warning {
   color: var(--warning-color);
   border-color: var(--warning-border);
@@ -298,6 +298,16 @@ body {
   background: var(--warning-bg);
   color: var(--warning-hover);
   border-color: var(--accent-orange);
+}
+.btn-warning, .btn-warning:disabled {
+  color: var(--bg-dark);
+  background: var(--accent-orange);
+  border-color: var(--accent-orange);
+}
+.btn-warning:hover, .btn-warning:focus {
+  color: var(--bg-dark);
+  background: var(--warning-hover);
+  border-color: var(--warning-hover);
 }
 
 /* Badge / Tags */
@@ -877,8 +887,8 @@ a.swiss-tag-subname:hover { text-decoration: underline; }
 }
 .soft-root .sp-btn-ghost:hover { background: var(--accent-blue-soft); color: var(--accent-blue); }
 .soft-root .sp-btn-ghost:disabled { color: var(--text-secondary); background: none; }
-.soft-root .sp-btn-ghost.sp-danger { color: var(--accent-red); }
-.soft-root .sp-btn-ghost.sp-danger:hover { background: var(--row-new-bg); }
+.soft-root .sp-btn-ghost.sp-warning { color: var(--warning-color); }
+.soft-root .sp-btn-ghost.sp-warning:hover { background: var(--warning-bg); color: var(--warning-hover); }
 
 /* 状态条（口径一行 + 新鲜度圆点） */
 .soft-root .sp-statusbar {

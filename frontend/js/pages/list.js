@@ -450,7 +450,7 @@ function renderTable(data) {
       <td>${t.spectra_count ? `<span class="badge-tag" style="background:rgba(188,140,255,0.15);color:#bc8cff">${t.spectra_count}</span>` : '-'}</td>
       <td>${t.has_host ? `<span class="badge-tag" style="background:rgba(63,185,80,0.15);color:#3fb950">宿主</span>` : ''}</td>
       <td data-delbtn style="display:none">
-        <button class="sp-btn-ghost sp-danger py-0 px-1" title="删除" data-del="${esc(t.id)}">
+        <button class="sp-btn-ghost sp-warning py-0 px-1" title="删除" data-del="${esc(t.id)}">
           <i class="bi bi-trash"></i>
         </button>
       </td>

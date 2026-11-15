@@ -561,7 +561,7 @@ export async function render() {
     <div class="d-flex justify-content-between align-items-center mb-3">
       <div class="sp-page-title">光学滤光片</div>
       <div class="d-flex align-items-center">
-        <button class="sp-btn-ghost sp-danger" id="filterDelBtn" style="display:none" onclick="filterDeleteSelected()"><i class="bi bi-trash"></i> 删除所选</button>
+        <button class="sp-btn-ghost sp-warning" id="filterDelBtn" style="display:none" onclick="filterDeleteSelected()"><i class="bi bi-trash"></i> 删除所选</button>
         <button class="sp-btn-ghost ms-2" id="filterAddBtn" style="display:none" onclick="filterShowAdd()"><i class="bi bi-plus-circle"></i> 添加滤光片</button>
         <small class="sp-muted ms-2" id="filterCount"></small>
       </div>
@@ -747,7 +747,7 @@ export async function render() {
           </div>
           <div class="modal-footer">
             <button class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-            <button class="btn btn-sm btn-danger" id="delPwOk">确认删除</button>
+            <button class="btn btn-sm btn-warning" id="delPwOk">确认删除</button>
           </div>
         </div>
       </div>

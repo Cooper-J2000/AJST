@@ -853,7 +853,7 @@ function renderJobs() {
                 ${isAuthed() && ['pending', 'running'].includes(j.status)
                   ? `<button class="sp-btn-ghost py-0 px-1 fit-stop" data-jobid="${j.id}">中断</button>` : ''}
                 ${isAdmin() && ['done', 'failed', 'interrupted'].includes(j.status)
-                  ? `<button class="sp-btn-ghost sp-danger py-0 px-1 fit-del" data-jobid="${j.id}" title="删除"><i class="bi bi-trash"></i></button>` : ''}
+                  ? `<button class="sp-btn-ghost sp-warning py-0 px-1 fit-del" data-jobid="${j.id}" title="删除"><i class="bi bi-trash"></i></button>` : ''}
               </td>
             </tr>
             ${['failed', 'interrupted'].includes(j.status) ? `<tr class="fit-err-row" data-jobid="${j.id}" style="display:none"><td colspan="7" class="small text-danger" id="fitErr_${j.id}">加载错误信息...</td></tr>` : ''}

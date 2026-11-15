@@ -122,7 +122,7 @@ function _rowHTML(r) {
              title="${esc(_refTitle(r))}">
       <button class="sp-btn-ghost py-0 tpl-draw" title="按当前设置计算并绘制该模板曲线">${r.drawn ? '重绘' : '绘制'}</button>
       <span class="tpl-badges small">${_badgesHTML(r)}</span>
-      <button class="sp-btn-ghost sp-danger py-0 tpl-del" title="移除该模板曲线">✕</button>
+      <button class="sp-btn-ghost sp-warning py-0 tpl-del" title="移除该模板曲线">✕</button>
     </div>
     <div class="tpl-err small text-danger px-3 ${r.error ? '' : 'd-none'}" data-uid="${r.uid}">${esc(r.error || '')}</div>`;
 }
