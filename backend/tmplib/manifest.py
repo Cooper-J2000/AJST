@@ -52,9 +52,9 @@ def _finite_opt(v, name):
     try:
         f = float(v)
     except (TypeError, ValueError):
-        raise DeclError(f"{name} 必须是有限数值，得到 {v!r}")
+        raise DeclError(f"{name} must be a finite number, got {v!r}")
     if not math.isfinite(f):
-        raise DeclError(f"{name} 必须是有限数值，得到 {v!r}")
+        raise DeclError(f"{name} must be a finite number, got {v!r}")
     return f
 
 
@@ -65,7 +65,7 @@ def validate_build_request(body: dict) -> dict:
     is the only engine-adjacent read and it has a hardcoded fallback.
     """
     if not isinstance(body, dict):
-        raise DeclError("请求体必须是 JSON 对象")
+        raise DeclError('The request body must be a JSON object')
     missing = []
     for f in REQUIRED_FIELDS:
         cur = body
@@ -74,17 +74,16 @@ def validate_build_request(body: dict) -> dict:
         if cur is None or (isinstance(cur, str) and not cur.strip()):
             missing.append(f)
     if missing:
-        raise DeclError("强制声明缺字段（Q-2，逐项列出；这些字段库里没有可"
-                        "信的默认，猜了就是谎报）", missing=missing)
+        raise DeclError('The missing fields must be declared (Q-2, listed one by one; the library has no trustworthy defaults for these fields, and guessing would be misreporting)', missing=missing)
 
     tid = body["id"]
     if not isinstance(tid, str) or not paths.valid_id(tid):
-        raise DeclError(f"id 必须匹配 {paths.ID_RE.pattern}，得到 {tid!r}",
+        raise DeclError(f"id must match {paths.ID_RE.pattern}, got {tid!r}",
                         missing=["id"])
     red = body["redshift"] or {}
     z = _finite_opt(red.get("value"), "redshift.value")
     if z is None or z < 0:
-        raise DeclError("redshift.value 必须是 ≥0 的有限数值", missing=["redshift.value"])
+        raise DeclError('redshift.value must be a finite number ≥ 0', missing=["redshift.value"])
 
     # Q-12: error/error_kind pairing, refused here with a better message than
     # the engine's load-time rejection -- and before any engine call.
@@ -92,78 +91,67 @@ def validate_build_request(body: dict) -> dict:
     z_kind = red.get("error_kind")
     kinds = engine.engine_enums()["z_error_kinds"]
     if z_err is not None and z_err <= 0:
-        raise DeclError("redshift.error 必须 > 0", missing=["redshift.error"])
+        raise DeclError('redshift.error must be > 0', missing=["redshift.error"])
     if z_err is not None and not z_kind:
-        raise DeclError("填了 redshift.error 就必须选 error_kind（TXT-19：三者"
-                        "互不等价，引擎加载时也会拒，本层先拦）",
+        raise DeclError('If redshift.error is filled in, error_kind must be chosen (TXT-19: the three are mutually non-equivalent, the engine would also reject it at load time, and this layer intercepts first)',
                         missing=["redshift.error_kind"], z_error_kinds=kinds)
     if z_kind and z_err is None:
-        raise DeclError("选了 error_kind 但 redshift.error 为空：没有误差数值"
-                        "的 kind 是无出处声明", missing=["redshift.error"])
+        raise DeclError('error_kind is chosen but redshift.error is empty: a kind without an uncertainty value is a declaration without provenance', missing=["redshift.error"])
     if z_kind and z_kind not in kinds:
-        raise DeclError(f"error_kind 必须是 {kinds} 之一，得到 {z_kind!r}",
+        raise DeclError(f"error_kind must be one of {kinds}, got {z_kind!r}",
                         missing=["redshift.error_kind"], z_error_kinds=kinds)
 
     dist = body["distance"] or {}
     dkind = dist.get("kind")
     if dkind not in DISTANCE_KINDS:
-        raise DeclError(f"distance.kind 四选一 {DISTANCE_KINDS}，得到 {dkind!r}"
-                        "；库 gext_distmod 是 Planck18.distmod(z) 缓存，不是"
-                        "指示器测量，标成 measured 是造假（F-18/OUT-12）",
+        raise DeclError(f"distance.kind must be one of the four {DISTANCE_KINDS}, got {dkind!r}; the library gext_distmod is a cache of Planck18.distmod(z), not an indicator measurement — labeling it measured is falsification (F-18/OUT-12)",
                         missing=["distance.kind"])
     mu = _finite_opt(dist.get("mu"), "distance.mu")
     d_l = _finite_opt(dist.get("d_L_Mpc"), "distance.d_L_Mpc")
     if dkind != "cosmological" and mu is None and d_l is None:
-        raise DeclError("非 cosmological 距离必须填 mu 或 d_L_Mpc（U-22）",
+        raise DeclError('A non-cosmological distance requires mu or d_L_Mpc to be filled in (U-22)',
                         missing=["distance.mu|d_L_Mpc"])
     allow_low_z = bool(dist.get("allow_low_z"))
     if dkind == "cosmological" and z < engine.limits()["low_z"] and not allow_low_z:
-        raise DeclError(f"z={z:g} < {engine.limits()['low_z']:g} 时选 cosmological "
-                        "必须显式 allow_low_z=true（F-18/TXT-13：本征速度项比"
-                        "宇宙学本身还大）", missing=["distance.allow_low_z"])
+        raise DeclError(f"When z={z:g} < {engine.limits()['low_z']:g}, choosing cosmological requires explicit allow_low_z=true (F-18/TXT-13: the peculiar-velocity term is larger than the cosmology itself)", missing=["distance.allow_low_z"])
 
     rowset = body["rowset"]
     if rowset not in ("raw", "gext"):
-        raise DeclError("rowset 二选一 raw|gext（F-11：一次建面只允许一种）",
+        raise DeclError('rowset must be one of raw|gext (F-11: only one is allowed per surface build)',
                         missing=["rowset"])
     from .extract import NULL_POLICIES
     policy = body["null_system_policy"]
     if policy not in NULL_POLICIES:
-        raise DeclError(f"null_system_policy 四档 {NULL_POLICIES}（F-10：测光"
-                        "系统零猜测）", missing=["null_system_policy"])
+        raise DeclError(f"null_system_policy must be one of the four options {NULL_POLICIES} (F-10: zero guessing for the photometric system)", missing=["null_system_policy"])
     declarations = body.get("declarations") or []
     if policy == "declare":
         if not isinstance(declarations, list) or not declarations:
-            raise DeclError("policy=declare 需要 declarations: [{band, system}]",
+            raise DeclError('policy=declare requires declarations: [{band, system}]',
                             missing=["declarations"])
         systems = set(engine.engine_enums()["known_systems"])
         for d in declarations:
             if not isinstance(d, dict) or not d.get("band") \
                     or d.get("system") not in systems:
-                raise DeclError("declarations 每项需 {band, system}，system 必须"
-                                f"在引擎词表 {sorted(systems)} 内",
+                raise DeclError(f"Each declarations item requires {{band, system}}, and system must be in the engine vocabulary {sorted(systems)}",
                                 missing=["declarations"])
 
     # Q-10/F-47: build-tuning knobs are explicit; the colour-term cap is not
     # overridable at all (it changes which bands enter the surface).
     if body.get("max_colour_term_mag") is not None:
-        raise DeclError("max_colour_term_mag 不开放覆盖（F-47：引擎默认 0.15；"
-                        "它改变哪些波段进面，即改变曲线本身）",
+        raise DeclError('max_colour_term_mag is not open for override (F-47: the engine default is 0.15; it changes which bands enter the surface, i.e. it changes the curve itself)',
                         refused_field="max_colour_term_mag")
     rmb = body.get("require_min_bands")
     if not isinstance(rmb, int) or isinstance(rmb, bool) or rmb < 2:
-        raise DeclError("require_min_bands 必须显式给出且为 ≥2 的整数（F-47：2"
-                        " 是插值本身定下的地板）", missing=["require_min_bands"])
+        raise DeclError('require_min_bands must be given explicitly and be an integer ≥ 2 (F-47: 2 is the floor set by interpolation itself)', missing=["require_min_bands"])
     notes = (body.get("validity_notes") or "").strip()
     if rmb > 2 and not notes:
-        raise DeclError("require_min_bands>2 必须在 validity_notes 里写理由"
-                        "（F-47：3/4 是偏好不是要求）",
+        raise DeclError('For require_min_bands>2, a reason must be written in validity_notes (F-47: 3/4 is a preference, not a requirement)',
                         missing=["validity_notes"])
 
     bands = body.get("bands")
     if bands is not None and (not isinstance(bands, list)
                               or not all(isinstance(b, str) for b in bands)):
-        raise DeclError("bands 必须是波段名字符串数组", missing=["bands"])
+        raise DeclError('bands must be an array of band-name strings', missing=["bands"])
 
     return {
         "id": tid, "transient_id": body["transient_id"],
@@ -189,8 +177,7 @@ def build_manifest(decl: dict, *, transient: dict, band_map: dict) -> dict:
     red = decl["redshift"]
     z_source = red["source"]
     if transient.get("redshift_ref"):
-        z_source = f"{z_source} ｜库侧出处（transients.redshift_ref）：" \
-                   f"{transient['redshift_ref']}"          # F-15
+        z_source = f"{z_source} |library-side provenance (transients.redshift_ref): {transient['redshift_ref']}"          # F-15
     rs = {"value": red["value"], "frame": "heliocentric", "source": z_source}
     if red["error"] is not None:                            # F-16: never invented
         rs["error"], rs["error_kind"] = red["error"], red["error_kind"]
@@ -200,8 +187,7 @@ def build_manifest(decl: dict, *, transient: dict, band_map: dict) -> dict:
             "ra_deg": float(transient["ra"]),
             "dec_deg": float(transient["dec"]),
             "frame": "ICRS", "epoch": "J2000",
-            "source": f"AJST 库 transients.ra/dec of {tid}（作者勾选使用；实测"
-                      "后果 Δz≈1.0–1.4e-3、Δμ≤0.0026 mag，01 §E.4）"}
+            "source": f"AJST library transients.ra/dec of {tid} (the author ticked it for use; measured consequences Δz≈1.0–1.4e-3, Δμ≤0.0026 mag, 01 §E.4)"}
 
     dist = {"kind": decl["distance"]["kind"]}
     if decl["distance"]["mu"] is not None:
@@ -211,20 +197,19 @@ def build_manifest(decl: dict, *, transient: dict, band_map: dict) -> dict:
     if decl["distance"]["allow_low_z"]:
         dist["allow_low_z"] = True
     dist["source"] = decl["distance"]["source"] or (
-        "作者经造模板向导声明（U-22）；库 gext_distmod 只作对照不入此字段"
+        'Declared by the author via the template-creation wizard (U-22); the library gext_distmod serves only as a cross-check and is not entered into this field'
         if dist["kind"] != "cosmological" else
-        "作者经造模板向导声明 cosmological；宇宙学为引擎默认 Planck18")
+        'Declared cosmological by the author via the template-creation wizard; the cosmology is the engine default Planck18')
 
     validity = {"require_min_bands": decl["require_min_bands"]}
     note = decl.get("validity_notes") or (
-        "require_min_bands=2（F-47：两条同时测到的带即定出幂律，幂律是非观测"
-        "带的标准插值，2 是插值本身定下的地板）")
+        'require_min_bands=2 (F-47: two bands observed simultaneously determine the power law, the power law is the standard interpolation for unobserved bands, and 2 is the floor set by interpolation itself)')
     validity["notes"] = note
 
     return {
         "schema": "chromashift-template-1",                 # M_SCHEMA
         "id": decl["id"],                                   # M_ID
-        "label": decl["label"] or f"{tid}（AJST 库内行造模板）",
+        "label": decl["label"] or f"{tid} (template built from rows in the AJST library)",
         "object_class": decl["object_class"],               # M_CLASS
         "redshift": rs,
         "distance": dist,                                   # M_DKIND/M_DVAL
@@ -234,8 +219,7 @@ def build_manifest(decl: dict, *, transient: dict, band_map: dict) -> dict:
             "time": {"column": "t_obs_s", "unit": "s",      # M_TIME
                      "frame": "observer",
                      "epoch_zero": {"kind": "fixed", "value": 0, "unit": "s",
-                                    "source": f"库内 {tid} 的 t0 基准（=0；"
-                                              "AJST time 列即相对 t0 的观测秒）"}},
+                                    "source": f"The t0 reference epoch of {tid} in the library (=0; the AJST time column is observed seconds relative to t0)"}},
             "value": {"column": "mag", "error_column": "mag_err",
                       "unit": "mag", "system_column": "mag_system"},  # M_VAL/M_SYS
             "band": {"column": "band_label", "map": band_map},        # M_BAND
@@ -245,20 +229,16 @@ def build_manifest(decl: dict, *, transient: dict, band_map: dict) -> dict:
                       "discard_true_values": ["true"],
                       "require_error": False},              # M_FLAGS
         },
-        "validity": validity,                               # M_RMB（M_MCT 不覆盖）
-        "reddening": {                                      # M_RED / F-11 绑死
+        "validity": validity,                               # M_RMB (not covered by M_MCT)
+        "reddening": {                                      # M_RED / bound to F-11
             "mw_removed": decl["rowset"] == "gext",
             "host_removed": "unknown",
-            "source": ("rowset=gext ⇒ 表内值为 mag_gextcor（CSFD 银消已扣），"
-                       "mw_removed=true；host 端：库内无宿主消光扣除记录 ⇒ "
-                       "unknown" if decl["rowset"] == "gext" else
-                       "rowset=raw ⇒ 未扣银消，mw_removed=false；host 端：库内"
-                       "无宿主消光扣除记录 ⇒ unknown")},
+            "source": ('rowset=gext ⇒ the in-table values are mag_gextcor (CSFD Galactic extinction already subtracted), mw_removed=true; host side: the library has no host-extinction subtraction record ⇒ unknown' if decl["rowset"] == "gext" else
+                       'rowset=raw ⇒ Galactic extinction not subtracted, mw_removed=false; host side: the library has no host-extinction subtraction record ⇒ unknown')},
         "stretch": {"supported": False,                     # M_STR
-                    "note": "无该类 width-luminosity 律的已验证测量（引擎默认）"},
+                    "note": 'No verified measurement for this type of width-luminosity law (the engine default)'},
         "provenance": {"grade": "catalog-derived",          # M_PROV
-                       "citations": ([f"AJST catalogue 光变表（transient "
-                                     f"{tid}，rowset={decl['rowset']}）"]
+                       "citations": ([f"AJST catalogue light-curve table (transient {tid}, rowset={decl['rowset']})"]
                                     + ([decl["citations"]]
                                        if decl.get("citations") else []))},
     }

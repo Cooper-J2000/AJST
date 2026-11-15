@@ -1,14 +1,4 @@
-"""宿主星系拟合任务系统（pcigale / prospector 双引擎，模仿 fitting/jobs.py）。
-
-- 任务记录落在 fitting_results 表：
-    model_name  = 'pcigale_host' | 'prospector_host'（f'{engine}_host'）
-    parameters  = {'best': {...}, 'bayes': {...}, 'bayes_err': {...}}
-    chi_squared = reduced chi2
-    extra_data  = {engine: 'pcigale'|'prospector', config, status, error, runtime_s,
-                   warnings, files: {...}, created_by}
-    status ∈ pending | running | done | failed | interrupted
-- 产物文件存 backend/fitting_store/<transient_id>/hostfit_<job_id>/。
-"""
+"The host-galaxy fitting job system (pcigale / prospector dual engine, modeled on fitting/jobs.py). - Job records land in the fitting_results table: model_name = 'pcigale_host' | 'prospector_host' (f'{engine}_host'), parameters = {'best': {...}, 'bayes': {...}, 'bayes_err': {...}}, chi_squared = the reduced chi2, extra_data = {engine: 'pcigale'|'prospector', config, status, error, runtime_s, warnings, files: {...}, created_by}, status ∈ pending | running | done | failed | interrupted. - Product files are stored under backend/fitting_store/<transient_id>/hostfit_<job_id>/."
 import os
 import shutil
 import time
@@ -22,11 +12,11 @@ from hostfit import runner
 _STORE_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            'fitting_store')
 
-MODEL_NAME = 'pcigale_host'  # 兼容旧引用；新代码请用 MODEL_NAMES
+MODEL_NAME = 'pcigale_host'  # Legacy reference; new code should use MODEL_NAMES
 MODEL_NAMES = ('pcigale_host', 'prospector_host')
 ENGINES = ('pcigale', 'prospector')
 
-# 单 worker 串行队列
+# The single-worker serial queue
 _pool = ThreadPoolExecutor(max_workers=1)
 
 
@@ -35,7 +25,7 @@ def job_dir(transient_id, job_id):
 
 
 def _set_status(sess, row, status, **extra):
-    """更新 extra_data（JSONB 需整体重赋值才会被跟踪）"""
+    'Update extra_data (JSONB needs full reassignment to be tracked)'
     ed = dict(row.extra_data or {})
     ed['status'] = status
     ed.update(extra)
@@ -44,9 +34,9 @@ def _set_status(sess, row, status, **extra):
 
 
 def create_job(transient_id, config, created_by=None, engine='pcigale'):
-    """建任务（pending）并入队，返回任务 id。调用方需已完成校验。"""
+    'Create the job (pending) and enqueue it, returning the job id. The caller must have completed validation.'
     if engine not in ENGINES:
-        raise ValueError(f'未知拟合引擎: {engine!r}')
+        raise ValueError(f"Unknown fitting engine: {engine!r}")
     sess = get_session()
     try:
         row = FittingResult(
@@ -74,7 +64,7 @@ def create_job(transient_id, config, created_by=None, engine='pcigale'):
 
 
 def _update_status(job_id, status, **extra):
-    """用全新 session 更新任务状态（短 session 模式：不在 pcigale 运行期间持有连接）"""
+    'Update job status with a fresh session (short-session mode: no connection held while pcigale runs)'
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
@@ -85,7 +75,7 @@ def _update_status(job_id, status, **extra):
 
 
 def _fail_job(job_id, err):
-    """失败回写：全新 session 写 failed；再失败则兜底写 interrupted"""
+    'Failure write-back: a fresh session writes failed; on failure again, fall back to writing interrupted'
     try:
         _update_status(job_id, 'failed', error=err)
         return
@@ -95,11 +85,11 @@ def _fail_job(job_id, err):
         _update_status(job_id, 'interrupted',
                        error=err + '（failed 状态回写失败，按 interrupted 兜底）')
     except Exception:
-        pass  # 数据库持续不可用，只能等服务重启时 mark_interrupted 收拾
+        pass  # The database persistently unavailable; only service restart's mark_interrupted can clean up
 
 
 def _run_job(job_id):
-    """worker：pending → running → done/failed（短 session 模式，理由同 fitting/jobs）"""
+    'worker: pending → running → done/failed (short-session mode, same rationale as fitting/jobs)'
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
@@ -110,7 +100,7 @@ def _run_job(job_id):
         model_name = row.model_name
     finally:
         sess.close()
-    # 按 extra_data.engine 分发到对应执行器（缺省按 model_name 推断）
+    # Dispatch to the right executor by extra_data.engine (default inferred from model_name)
     engine = ed.get('engine')
     if engine not in ENGINES:
         engine = 'prospector' if model_name == 'prospector_host' else 'pcigale'
@@ -162,7 +152,7 @@ def _run_job(job_id):
 
 
 def mark_interrupted():
-    """服务启动时调用：残留的 running/pending 一律标记 interrupted"""
+    'Called at service startup: leftover running/pending jobs are all marked interrupted'
     sess = get_session()
     try:
         n = 0
@@ -172,7 +162,7 @@ def mark_interrupted():
             if ed.get('status') in ('running', 'pending'):
                 ed = dict(ed)
                 ed['status'] = 'interrupted'
-                ed['error'] = ed.get('error') or '服务重启，任务中断'
+                ed['error'] = ed.get('error') or 'Service restarted; job interrupted'
                 row.extra_data = ed
                 n += 1
         if n:
@@ -183,15 +173,15 @@ def mark_interrupted():
 
 
 def delete_job(job_id):
-    """删除任务（仅 done/failed/interrupted）。返回 (ok, message)。"""
+    'Delete a job (only done/failed/interrupted). Returns (ok, message).'
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
         if row is None or row.model_name not in MODEL_NAMES:
-            return False, '任务不存在'
+            return False, 'Job not found'
         status = (row.extra_data or {}).get('status')
         if status in ('pending', 'running'):
-            return False, '任务正在排队/运行，不能删除'
+            return False, 'The job is queued/running and cannot be deleted'
         transient_id = row.transient_id
         sess.delete(row)
         sess.commit()
@@ -201,7 +191,7 @@ def delete_job(job_id):
     shutil.rmtree(d, ignore_errors=True)
     parent = os.path.dirname(d)
     try:
-        os.rmdir(parent)  # 源目录已空则一并清理；非空则跳过
+        os.rmdir(parent)  # Clean up the source directory too when empty; skip when not
     except OSError:
         pass
-    return True, '已删除'
+    return True, 'Deleted.'

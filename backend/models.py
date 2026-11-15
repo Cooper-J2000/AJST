@@ -1,10 +1,4 @@
-"""
-可扩展的数据库模型
-所有业务表均有 metadata JSONB 字段，供未来扩展新属性而不改 schema。
-预留 spectra/images/fitting_results/extinction_corrections 表。
-
-时间约定：全项目所有时间字段一律为 naive UTC，不做任何时区转换。
-"""
+'Extensible database models. All business tables have a metadata JSONB field so new attributes can be added later without schema changes. Reserved tables: spectra/images/fitting_results/extinction_corrections. Time convention: every time field in the whole project is naive UTC, with no timezone conversion.'
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, String, Float, Boolean, Text, BigInteger,
@@ -15,7 +9,7 @@ from sqlalchemy.orm import DeclarativeBase, relationship
 
 
 def utcnow():
-    """naive UTC 当前时间（数据库列一律存 naive UTC）"""
+    'Naive UTC current time (database columns always store naive UTC)'
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
@@ -29,14 +23,14 @@ def t0_to_mjd(t0):
     return (t0 - MJD_EPOCH).total_seconds() / 86400.0
 
 
-# 距离模数进程内缓存：z 按 1e-6 分桶（z≳0.01 时 dz=1e-6 引起的 μ 误差远小于
-# 返回值本身的 0.001 mag 舍入；极低 z 时桶边界误差可达数 mmag，科学上可忽略）。
-# 支持批量向量化填充：逐行标量调用 astropy 开销可观（341 个 z ≈ 0.14 s）。
+# The distance modulus' in-process cache: z bucketed at 1e-6 (for z≳0.01, dz=1e-6's μ error is far below
+# the returned value's own 0.001 mag rounding; at very low z, bucket-boundary errors can reach a few mmag, scientifically negligible).
+# Supports batch vectorized filling: per-row scalar astropy calls cost noticeably (341 z values ≈ 0.14 s).
 _distmod_cache = {}
 
 
 def _distmod_fill(z_buckets):
-    """对一批 z 分桶一次性向量化计算 μ，补充进进程内缓存。"""
+    'Vectorized one-shot μ computation for a batch of z bins, added to the in-process cache.'
     import numpy as np
     from astropy.cosmology import Planck18
     todo = [k for k in z_buckets if k not in _distmod_cache]
@@ -54,23 +48,20 @@ def _distmod_cached(z_bucket):
 
 
 def distance_modulus(redshift):
-    """由红移计算距离模数 μ (mag)，Planck18 宇宙学；无红移时返回 None。"""
+    'Compute the distance modulus μ (mag) from redshift, Planck18 cosmology; returns None without redshift.'
     if redshift is None or redshift <= 0:
         return None
     return _distmod_cached(round(float(redshift), 6))
 
 
 def prewarm_distance_modulus(redshifts):
-    """批量预热 μ：未命中的 z 一次向量化交给 astropy（列表/统计接口用）。
-
-    冷启时逐行标量调用（341 个 z ≈ 0.14 s）由此降为单次向量化调用的开销。
-    """
+    'Batch warm-up of μ: missed z values are handed to astropy in one vectorized call (used by the list/statistics interfaces). At cold start, per-row scalar calls (341 z values ≈ 0.14 s) drop to the cost of a single vectorized call.'
     _distmod_fill({round(float(z), 6) for z in redshifts
                    if z is not None and z > 0})
 
 
 def refresh_distmod(row):
-    """红移建立/变更后刷新 row.gext_distmod（无红移置 None）。只赋值，不 commit。"""
+    'Refresh row.gext_distmod after redshift is created/changed (None without redshift). Only assigns, does not commit.'
     row.gext_distmod = distance_modulus(getattr(row, 'redshift', None))
     return row.gext_distmod
 
@@ -79,7 +70,7 @@ class Base(DeclarativeBase):
     pass
 
 
-# ---------- 用户账户 ----------
+# User accounts
 class User(Base):
     __tablename__ = 'users'
 
@@ -106,7 +97,7 @@ class User(Base):
         }
 
 
-# ---------- 暂现源 ----------
+# Transients
 class Transient(Base):
     __tablename__ = 'transients'
 
@@ -114,31 +105,31 @@ class Transient(Base):
     ra              = Column(Float, nullable=True)
     dec             = Column(Float, nullable=True)
     t0              = Column(DateTime, nullable=True)
-    t0_ref          = Column(Text, nullable=True)        # T0 的信息来源依据（引用）
-    t0_offset       = Column(Float, nullable=True)       # T0 偏移量（秒；正=向后，负=提前）
-    t0_offset_ref   = Column(Text, nullable=True)        # T0 偏移量的引用
+    t0_ref          = Column(Text, nullable=True)        # The provenance basis of T0 (reference)
+    t0_offset       = Column(Float, nullable=True)       # The T0 offset (seconds; positive = later, negative = earlier)
+    t0_offset_ref   = Column(Text, nullable=True)        # The T0 offset's reference
     trigger_instrument = Column(String(64), nullable=True)
     redshift        = Column(Float, nullable=True)
     redshift_type   = Column(String(16), nullable=True)   # value / phot_z / upperlimit
     redshift_ref    = Column(Text, nullable=True)
     pos_error       = Column(Float, nullable=True)
     pos_error_unit  = Column(String(16), default='arcsec')
-    # 定位误差的置信水平（受控取值 90 / 68 / 3sigma / 1sigma；2026-10-12 起，见 AJST-Data SCHEMA §2）
+    # The positional uncertainty's confidence level (controlled values 90 / 68 / 3sigma / 1sigma; since 2026-10-12, see AJST-Data SCHEMA §2)
     pos_error_confidence = Column(String(16), nullable=True)
     pos_ref         = Column(Text, nullable=True)
-    gext_ebv        = Column(Float, nullable=True)   # 本坐标处 CSFD 尘图 E(B-V) 缓存（坐标变更时刷新）
-    gext_distmod    = Column(Float, nullable=True)  # 红移对应距离模数 μ 缓存（红移变更时刷新）
+    gext_ebv        = Column(Float, nullable=True)   # The CSFD dust-map E(B-V) cache at these coordinates (refreshed when coordinates change)
+    gext_distmod    = Column(Float, nullable=True)  # The distance modulus μ cache for the redshift (refreshed when the redshift changes)
     comment         = Column(Text, nullable=True)
     sub_tag         = Column(JSONB, default=list)          # ["L", "S", "X"]
     tags            = Column(JSONB, default=list)          # ["fxt"]
     aliases         = Column(JSONB, default=list)          # ["GRB251202A"]
-    extra_data      = Column(JSONB, default=dict)          # 任意未来扩展字段
+    extra_data      = Column(JSONB, default=dict)          # Arbitrary future extension fields
 
     created_at      = Column(DateTime, default=lambda: utcnow())
     updated_at      = Column(DateTime, default=lambda: utcnow(),
                              onupdate=lambda: utcnow())
 
-    # 关系
+    # Relation
     lightcurves    = relationship('Lightcurve', back_populates='transient',
                                   cascade='all, delete-orphan', lazy='dynamic')
     spectra        = relationship('Spectrum', back_populates='transient',
@@ -157,13 +148,7 @@ class Transient(Base):
                                   cascade='all, delete-orphan', uselist=False)
 
     def to_dict(self, include_relations=False, prefetched=None, brief=False):
-        """序列化。include_relations 时默认逐行 COUNT/lazy 查询（小页可接受）；
-        列表接口应传入 prefetched={'lc_count','spectra_count','has_host'}
-        （由路由批量聚合一次算好），避免 N+1。
-
-        brief=True 时省略 comment/extra_data（两者占列表响应 ~88% 体积且
-        列表/统计/对比页均不需要——详情见单源接口），仅列表接口使用。
-        """
+        "Serialization. With include_relations, per-row COUNT/lazy queries by default (acceptable for small pages); list endpoints should pass prefetched={'lc_count','spectra_count','has_host'} (aggregated in one batch by the route) to avoid N+1. With brief=True, comment/extra_data are omitted (the two account for ~88% of list-response volume and are not needed by the list/statistics/comparison pages — see the single-source endpoint for details); used only by the list endpoint."
         d = {
             'id': self.id,
             'ra': self.ra,
@@ -203,7 +188,7 @@ class Transient(Base):
         return d
 
 
-# ---------- 光变数据 ----------
+# Light-curve data
 class Lightcurve(Base):
     __tablename__ = 'lightcurves'
 
@@ -211,8 +196,8 @@ class Lightcurve(Base):
     transient_id  = Column(String(32), ForeignKey('transients.id', ondelete='CASCADE'),
                            nullable=False, index=True)
 
-    # mjd 为观测时间的唯一权威依据（源有 T0 时 = T0_MJD + time/86400；无 T0 时为 NULL）。
-    # time（秒，相对该源 T0）是画图加速缓存列，随时可由 mjd 重算覆盖。
+    # mjd is the sole authority for observation time (= T0_MJD + time/86400 when the source has T0; NULL without T0).
+    # time (seconds, relative to that source's T0) is a plot-acceleration cache column, always recomputable and overwritable from mjd.
     mjd           = Column(Float, nullable=True)
     time          = Column(Float, nullable=False)
     time_err      = Column(Float, nullable=True)
@@ -224,10 +209,10 @@ class Lightcurve(Base):
     mag_system    = Column(String(8), nullable=True)
     gext_corr     = Column(Boolean, default=False)
     upperlimit    = Column(Boolean, default=False)
-    host_subtracted = Column(Boolean, default=False)  # 是否已扣除宿主星系；NULL 表示未知
+    host_subtracted = Column(Boolean, default=False)  # Whether the host galaxy has been subtracted; NULL means unknown
     gext_Alambda  = Column(Float, nullable=True)
-    mag_gextcor            = Column(Float, nullable=True)   # 银消改正后 AB 星等
-    mag_gextcor_err        = Column(Float, nullable=True)   # 银消改正后 AB 星等误差
+    mag_gextcor            = Column(Float, nullable=True)   # AB magnitude after Galactic extinction correction
+    mag_gextcor_err        = Column(Float, nullable=True)   # AB magnitude error after Galactic extinction correction
     flux_density_gextcor     = Column(Float, nullable=True)
     flux_density_gextcor_err = Column(Float, nullable=True)
     flux_density_gextcor_unit = Column(String(32), nullable=True)
@@ -237,7 +222,7 @@ class Lightcurve(Base):
     instrument    = Column(String(128), nullable=True)
     reference     = Column(Text, nullable=True)
     comment       = Column(Text, nullable=True)
-    source        = Column(String(128), nullable=True)  # 数据来源（提交账户名或导入渠道）
+    source        = Column(String(128), nullable=True)  # The data source (the submitting account name or import channel)
 
     created_at    = Column(DateTime, default=lambda: utcnow())
     updated_at    = Column(DateTime, default=lambda: utcnow(),
@@ -284,18 +269,18 @@ class Lightcurve(Base):
         }
 
 
-# ---------- 相关研究文章 ----------
+# Related research articles
 class Article(Base):
     __tablename__ = 'articles'
 
     id            = Column(BigInteger, primary_key=True, autoincrement=True)
     transient_id  = Column(String(32), ForeignKey('transients.id', ondelete='CASCADE'),
                            nullable=False, index=True)
-    name          = Column(String(256), nullable=False)  # 简称，建议「第一作者+年份」
-    url           = Column(Text, nullable=False)         # 文章网页链接
-    title         = Column(Text, nullable=True)          # 文章标题（可含引号/冒号/空格）
-    bibtex        = Column(Text, nullable=True)          # BibTeX 引用信息（前端不整段展示，仅复制）
-    source        = Column(String(128), nullable=True)   # 录入账户（自动记录）
+    name          = Column(String(256), nullable=False)  # Short name, suggested as "first author + year"
+    url           = Column(Text, nullable=False)         # The article's web link
+    title         = Column(Text, nullable=True)          # The article title (may contain quotes/colons/spaces)
+    bibtex        = Column(Text, nullable=True)          # BibTeX citation info (the frontend never displays it in full, copy only)
+    source        = Column(String(128), nullable=True)   # The ingesting account (auto-recorded)
     created_at    = Column(DateTime, default=lambda: utcnow())
     updated_at    = Column(DateTime, default=lambda: utcnow(),
                            onupdate=lambda: utcnow())
@@ -316,7 +301,7 @@ class Article(Base):
         }
 
 
-# ---------- 滤波器定义 ----------
+# Filter definitions
 class FilterDef(Base):
     __tablename__ = 'filters'
 
@@ -324,9 +309,9 @@ class FilterDef(Base):
     wavelength  = Column(Float, nullable=False)
     filter_type = Column(String(16), nullable=True)      # 'mean' / 'ref'
     vega2ab     = Column(Float, default=0.0)
-    gext_coeff  = Column(Float, nullable=True)           # 银河系消光系数 k = A_λ/E(B-V) = Rv·P92(λ)
-                                                         # （尘烷，P92 域 10 Å–1e7 Å）；射电等域外波段为 0（尘烷消光
-                                                         # 可忽略，即不做改正）；NULL = 波长缺失/无法计算
+    gext_coeff  = Column(Float, nullable=True)           # The Galactic extinction coefficient k = A_λ/E(B-V) = Rv·P92(λ)
+                                                         # (silicate grains, P92's domain 10 Å–1e7 Å); out-of-domain bands such as radio are 0 (silicate extinction
+                                                         # negligible, i.e. no correction applied); NULL = wavelength missing/not computable
     description = Column(Text, nullable=True)
     extra_data    = Column(JSONB, default=dict)
 
@@ -342,18 +327,16 @@ class FilterDef(Base):
         }
 
 
-# ---------- 标签（主 tag / 副 tag 统一索引表） ----------
+# Tags (the unified index table for primary/secondary tags)
 class Tag(Base):
-    """tag 索引表：项目中所有主 tag（transients.tags）与副 tag（transients.sub_tag）
-    的名称 + 文字说明。kind 区分层级；同名 tag 在主/副层可各有一行。
-    新建/修改源的 tag 时写接口会自动登记缺失条目（description 留空待补）。"""
+    "Tag index table: names + text descriptions of all primary tags (transients.tags) and secondary tags (transients.sub_tag) in the project. kind distinguishes the layers; a same-named tag can have one row in each of the primary/secondary layers. When a source's tags are created/modified, the write endpoint auto-registers missing entries (description left empty, to be filled)."
     __tablename__ = 'tags'
 
     id          = Column(BigInteger, primary_key=True, autoincrement=True)
     name        = Column(String(64), nullable=False)
     kind        = Column(String(8), nullable=False, default='main')  # main / sub
     description = Column(Text, nullable=True)
-    color       = Column(String(16), nullable=True)     # 前端显示颜色
+    color       = Column(String(16), nullable=True)     # The frontend display color
     created_at  = Column(DateTime, default=lambda: utcnow())
 
     __table_args__ = (
@@ -382,9 +365,9 @@ class TransientTag(Base):
     tag          = relationship('Tag')
 
 
-# ===================== 预留 / 未来扩展表 =====================
+# Reserved / future extension tables
 
-# ---------- 能谱 ----------
+# Spectra
 class Spectrum(Base):
     __tablename__ = 'spectra'
 
@@ -400,9 +383,9 @@ class Spectrum(Base):
     file_type      = Column(String(16), default='fits')  # fits / txt / csv / ecsv
     spec_type      = Column(String(16), nullable=False, default='transient',
                             server_default='transient')  # transient / host / mix
-    # vacuum（真空波长）/ air（空气波长）/ NULL（留空，下游按空气波长处理）
+    # vacuum (vacuum wavelength) / air (air wavelength) / NULL (blank, downstream treats as air wavelength)
     wavelength_type = Column(String(8), nullable=True)
-    # 二级产物（如银河系消光改正谱）自引用父原始谱；父行删除时级联删除
+    # Secondary products (e.g. Galactic-extinction-corrected spectra) self-reference the parent original spectrum; deleting the parent cascades
     parent_id      = Column(BigInteger, ForeignKey('spectra.id', ondelete='CASCADE'),
                             nullable=True, index=True)
     extra_data       = Column(JSONB, default=dict)
@@ -425,14 +408,14 @@ class Spectrum(Base):
             'spec_type': self.spec_type,
             'wavelength_type': self.wavelength_type,
             'parent_id': self.parent_id,
-            'gext_corr': bool(ex.get('gext_corr')),   # 是否银河系消光改正谱
+            'gext_corr': bool(ex.get('gext_corr')),   # Whether a Galactic-extinction-corrected spectrum
             'gext_ebv': ex.get('gext_ebv'),
             'extra_data': ex,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
 
 
-# ---------- 图像 ----------
+# Images
 class Image(Base):
     __tablename__ = 'images'
 
@@ -463,26 +446,26 @@ class Image(Base):
         }
 
 
-# ---------- 宿主星系 ----------
+# Host galaxy
 class HostGalaxy(Base):
     __tablename__ = 'host_galaxies'
 
     id            = Column(BigInteger, primary_key=True, autoincrement=True)
     transient_id  = Column(String(32), ForeignKey('transients.id', ondelete='CASCADE'),
                            nullable=False, unique=True, index=True)
-    ra            = Column(Float, nullable=True)         # 宿主坐标（度）
+    ra            = Column(Float, nullable=True)         # Host coordinates (degrees)
     dec           = Column(Float, nullable=True)
-    gext_ebv      = Column(Float, nullable=True)         # 本坐标处 CSFD 尘图 E(B-V) 缓存（坐标变更时刷新）
-    gext_distmod  = Column(Float, nullable=True)         # 红移对应距离模数 μ 缓存（红移变更时刷新）
-    redshift      = Column(Float, nullable=True)         # 宿主红移
-    redshift_err  = Column(Float, nullable=True)         # 光谱红移=0，测光红移有误差
+    gext_ebv      = Column(Float, nullable=True)         # The CSFD dust-map E(B-V) cache at these coordinates (refreshed when coordinates change)
+    gext_distmod  = Column(Float, nullable=True)         # The distance modulus μ cache for the redshift (refreshed when the redshift changes)
+    redshift      = Column(Float, nullable=True)         # Host redshift
+    redshift_err  = Column(Float, nullable=True)         # Spectroscopic redshift = 0, photometric redshift with error
     redshift_type = Column(String(16), nullable=True)    # 'spec' / 'phot'
     photometry    = Column(JSONB, default=list)          # [{band, mag, mag_err, mag_sys, source, upperlimit, gext_corr}]
-                                                         # gext_corr: 该行是否已做银河系消光改正（新写入必填；
-                                                         # 缺键的存量行下游按 false 对待）
-    derived       = Column(JSONB, default=dict)          # 采纳的拟合参数（m_star/sfr/...）
+                                                         # gext_corr: whether this row already had Galactic extinction correction (required on new writes;
+                                                         # legacy rows missing the key are treated as false downstream)
+    derived       = Column(JSONB, default=dict)          # The adopted fitting parameters (m_star/sfr/...)
     comment       = Column(Text, nullable=True)
-    source        = Column(String(128), nullable=True)   # 录入账户
+    source        = Column(String(128), nullable=True)   # The ingesting account
     created_at    = Column(DateTime, default=lambda: utcnow())
     updated_at    = Column(DateTime, default=lambda: utcnow(),
                            onupdate=lambda: utcnow())
@@ -507,7 +490,7 @@ class HostGalaxy(Base):
         }
 
 
-# ---------- 拟合结果 ----------
+# Fitting results
 class FittingResult(Base):
     __tablename__ = 'fitting_results'
 
@@ -515,7 +498,7 @@ class FittingResult(Base):
     transient_id = Column(String(32), ForeignKey('transients.id', ondelete='CASCADE'),
                           nullable=False, index=True)
     model_name   = Column(String(128), nullable=False)  # e.g. 'powerlaw', 'broken_powerlaw'
-    parameters   = Column(JSONB, default=dict)          # 拟合参数
+    parameters   = Column(JSONB, default=dict)          # Fitting parameters
     chi_squared  = Column(Float, nullable=True)
     extra_data     = Column(JSONB, default=dict)
     created_at   = Column(DateTime, default=lambda: utcnow())
@@ -534,7 +517,7 @@ class FittingResult(Base):
         }
 
 
-# ---------- 银河系消光改正 ----------
+# Galactic extinction correction
 class ExtinctionCorrection(Base):
     __tablename__ = 'extinction_corrections'
 

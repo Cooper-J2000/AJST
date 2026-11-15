@@ -1,10 +1,4 @@
-"""
-管理员维护后台 API（仅管理员）
-GET    /api/admin/users        — 用户列表
-POST   /api/admin/users        — 新增普通用户 {username, password}
-PUT    /api/admin/users/<id>   — 修改普通用户 {username?, password?}
-DELETE /api/admin/users/<id>   — 删除普通用户
-"""
+'Admin maintenance backend API (admins only). GET /api/admin/users — user list. POST /api/admin/users — add a regular user {username, password}. PUT /api/admin/users/<id> — modify a regular user {username?, password?}. DELETE /api/admin/users/<id> — delete a regular user.'
 from flask import Blueprint, request, jsonify, session
 from app import get_session, require_admin
 from models import User
@@ -34,14 +28,14 @@ def create_user():
     username = (body.get('username') or '').strip()
     password = body.get('password') or ''
     if not username or not password:
-        return {'error': 'username 和 password 不能为空'}, 400
+        return {'error': 'username and password are required.'}, 400
     if len(username) > 64:
-        return {'error': 'username 过长'}, 400
+        return {'error': 'username is too long.'}, 400
     sess = get_session()
     try:
         if sess.query(User).filter(User.username == username).first():
-            return {'error': f'用户名 {username} 已存在'}, 409
-        # 管理后台只创建普通用户；管理员账户固定为 admin
+            return {'error': f"Username {username} already exists"}, 409
+        # The admin backend only creates regular users; the admin account is fixed as admin
         user = User(username=username, role='user')
         user.set_password(password)
         sess.add(user)
@@ -64,20 +58,20 @@ def update_user(uid):
         if not user:
             return {'error': 'Not found'}, 404
         if user.role == 'admin':
-            return {'error': '不能通过后台修改管理员账户'}, 403
+            return {'error': 'Admin accounts cannot be modified via the backend.'}, 403
         if 'username' in body:
             new_name = (body.get('username') or '').strip()
             if not new_name:
-                return {'error': 'username 不能为空'}, 400
+                return {'error': 'username is required.'}, 400
             clash = sess.query(User).filter(
                 User.username == new_name, User.id != uid).first()
             if clash:
-                return {'error': f'用户名 {new_name} 已存在'}, 409
+                return {'error': f"Username {new_name} already exists"}, 409
             user.username = new_name
         if 'password' in body:
             new_pwd = body.get('password') or ''
             if not new_pwd:
-                return {'error': 'password 不能为空'}, 400
+                return {'error': 'password is required.'}, 400
             user.set_password(new_pwd)
         sess.commit()
         return jsonify(user.to_dict())
@@ -97,7 +91,7 @@ def delete_user(uid):
         if not user:
             return {'error': 'Not found'}, 404
         if user.role == 'admin':
-            return {'error': '不能删除管理员账户'}, 403
+            return {'error': 'Admin accounts cannot be deleted.'}, 403
         sess.delete(user)
         sess.commit()
         return {'status': 'deleted', 'id': uid}

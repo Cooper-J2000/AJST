@@ -1,66 +1,4 @@
-"""specphot.preprocess —— §3.14 预处理与稳健性（P1b 读侧两段 + P2 数值半段，切片 2c）。
-
-设计权威：`Workplace_Agent/AJST-enrich/spec_x_filter_fuction_design_review/02b_可选功能规格.md`
-（F-106…F-113、T-75/76/77/78/79/80、W-36/37/38）与 `02_精简版_核心规格.md` §4.2 preprocess{} 行
-（键集与键序的唯一载体）、§5.2 Q-33/Q-34、§4.1 V-21/V-22、F-72、§7.9 常量表、§9 P1b/P2 行。
-
-P1b 范围（§9 P1b 行原文圈定）：
-  - 掩膜归并（F-107①）：四类来源并成一个布尔标志位数组后才算 mask_hash。实际
-    生效三类：大气吸收表 C_MASK_ABS_TABLE（F-72①，只能剔除）、天光发射表
-    C_MASK_EMIS_TABLE（F-72②，默认剔除）、用户数值段（U-13 框选 + U-50 手输，
-    同一用户类）。吸收系统类（F-103①）属 P3d，本类恒空数组留位。
-  - 误差列退化判定（F-110①/V-22）：六值闭集 errcol_verdict，判定序唯一、命中即停、
-    只回显一个值；n_err<30 时相对散布两步跳过、末位 ok 同挂 CA-21。
-  - 离群点（F-111②③/T-79③）：C_BASE_ITER 次 σ 裁剪只**找出候选**并回显
-    n_outlier_flagged，绝不自动剔除；候选占比 > C_CLIP_MAX_FRAC ⇒ CA-47④ 且
-    不提供剔除按钮。
-  - F-80①–④ 规范化序列化的**唯一载体**在本文件（F-113⑤ 单一载体纪律；
-    自 photometry.py 迁入，行为逐字节不变）。
-
-P2 半段（切片 2c，§9 P2 行 / F-113⑥：F-108①②③⑤ 合束算术与三键回显、
-F-109 绘图平滑、F-112 杠杆值端点闸门）：
-  - 合束（F-108）：因子闭集 C_PREPROCESS_FACTORS（表外 E-14 rebin_factor）；
-    块内平均（Δλ 加权 = 面积守恒 T-76①，均匀网格 Δλ 全等时退化为等权）；
-    尾块规则（n%k≠0 丢尾块，n_rebinned_pixels=⌊n/k⌋）；σ_bin 通式
-    （w_i²σ_i² + 2Σw_iw_jσ_iσ_jρ^|j−i|)/(Σw)²，闭式仅作 w≡1、σ_i≡σ 特例自检
-    （T-76②，1e-12）；rebin_gain=σ/σ_bin 谱级标量，ρ 未回显 ⇒ null + CA-49③。
-  - 绘图平滑（F-109）：boxcar 只产出 display_smoothed（与数值数组并列的结构位），
-    数值通路只接 fit_array；不进任何哈希、不让 stale（响应逐字节同，T-77②③）。
-  - F-112 的杠杆值端点闸门在 S2 poly 侧（continuum.py），本文件只承载
-    preprocess{} 的 S2 四键回显位；S1/API-2 无 F-62 基线 ⇒ 该通路不适用（null）。
-
-实现登记（规格未逐项钉死处，切片 2c 汇报同文复述）：
-  - F-111② 的候选搜索在 S1 无连续谱基线（F-36 属 S3），P1b 在 F-54 的二阶差分
-    残差上做 C_BASE_ITER 次迭代裁剪（阈 C_CLIP_NSIGMA，稳健尺度 = C_MAD_SCALE ×
-    median|r−median(r)|；跨 V-10 间隙的三联不参与，F-97④ 同族前提）。S2/S3 落地
-    后改挂 F-36 的基线残差，候选语义不变。
-  - F-110③ 回落支的 sigma_method 按 F-54 词表取 _proxy_sigma 的实际结果
-    （second_diff/mad_window）；原文括注"部分行有列时 mixed"按 V-8 的 ragged 语义
-    理解，本实现回落时整列弃用（verdict 非 ok ⇒ 列不可信，不存在"部分坚持"）。
-  - Q-33 的 errcol_choice 词表以原文 {auto, proxy, as_provided} 为准；verdict=ok 时
-    收到 as_provided ⇒ E-14（reason=errcol_choice，Q-33"仅当判非 ok 才允许"）；
-    verdict=ok 时收到 proxy 与 err_policy='force_proxy' 同义（不挂 CA-47②，
-    CA-47② 的触发域是 verdict≠ok）。
-  - V-21"抽后再判"随 P2 合束算术落地：合束后逐波段 E-04（no_overlap/
-    too_few_pixels）在积分层照常行级拒绝；欠分辨闸门在 F-108④/CA-49②。
-  - F-108③ ρ 的"未回显"域（实现裁量）：rho_lag1=None（不可估，CA-21）或
-    0 ≤ r ≤ C_RHO_MIN（正侧低于 AR(1) 门限 ⇒ F-55 白噪声豁免域）⇒ rebin_gain=null
-    + CA-49③；**负 r 恒回显**（F-108③"定义域允许为负"且 CA-49④ 的负 ρ 支
-    必须可达，T-76⑤ 的 ρ=−0.9 用例）。ρ 未回显时 σ_bin 的**传播合成**取 ρ=0
-    （与 F-55 对该域不放大 corr_infl 的既有白噪声豁免同口径），但收益声明
-    （rebin_gain）恒 null —— F-108③"不取 ρ=0 兜底"禁止的是把 0 冒充相关估计
-    去声明收益，不是禁止下游传播有数。
-  - F-108② 权重：w_i = Δλ_i（被掩像素权重置 0，F-106① 次序：先掩膜后合束）；
-    块代表波长 = 未掩像素的 Δλ 加权均值（裁量：规格未钉死代表元取法）。
-    dlam_after_aa = 完整块代表 λ 序列的中位 Δλ（"只描述完整块"）。
-  - F-108③ rebin_gain 分母：谱级标量取全块 σ_bin 的 median（分子 median(σ_i)
-    的同型对应；规格只钉"分母取通式的块内合成值"，块间取中位为裁量）。
-  - F-109 响应回显裁量：preprocess.smooth_px 在响应中恒 0 —— 平滑是纯前端绘制
-    （F-109⑤），服务端只做 Q-33 形态校验（越界 E-14）与 display_smoothed 结构位；
-    回显请求值会让开/关平滑的响应（含 JSON 导出原文）不同，与 T-77②③ 冲突。
-  - F-112 的 CA-48②（nonpos_frac 且 cond_2 同时超）由 continuum.fit_poly 装配
-    （nonpos_frac 由 API-3 拟合区传入）；S1/API-2 无 F-62 基线 ⇒ S2 四键恒 null/[]。
-"""
+'specphot.preprocess — §3.14\'s preprocessing and robustness (the two P1b read-side slices + P2\'s numeric half, slice 2c). Design authorities: `Workplace_Agent/AJST-enrich/spec_x_filter_fuction_design_review/02b_optional-features-spec.md` (F-106…F-113, T-75/76/77/78/79/80, W-36/37/38) and `02_精简版_核心规格.md`\'s §4.2 preprocess{} row (the sole carrier of the key set and order), §5.2\'s Q-33/Q-34, §4.1\'s V-21/V-22, F-72, §7.9\'s constants table, §9\'s P1b/P2 rows. P1b\'s scope (as circumscribed by §9\'s P1b row): - Mask merging (F-107①): the four sources union into one boolean flag array before mask_hash is computed. Three kinds actually take effect: the atmospheric absorption table C_MASK_ABS_TABLE (F-72①, removable only), the sky emission table C_MASK_EMIS_TABLE (F-72②, removed by default), and user numeric segments (U-13\'s box selection + U-50\'s hand entry, the same user class). The absorber class (F-103①) belongs to P3d and this class stays an empty-array slot. - The error-column degradation verdict (F-110①/V-22): the six-value closed set errcol_verdict, a unique verdict order, stopping on first hit, echoing one value only; with n_err<30 the two relative-scatter steps are skipped and the final ok still raises CA-21. - Outliers (F-111②③/T-79③): C_BASE_ITER rounds of σ clipping only **find candidates** and echo n_outlier_flagged, never removing automatically; a candidate fraction > C_CLIP_MAX_FRAC ⇒ CA-47④ with no removal button offered. - F-80①–④\' canonical serialization\'s **sole carrier** is this file (F-113⑤\' single-carrier discipline; migrated from photometry.py, behavior byte-identical). P2\'s half (slice 2c, §9\'s P2 row / F-113⑥: F-108①②③⑤\' coaddition arithmetic and the three-key echo, F-109\'s plotting smooth, F-112\'s leverage-endpoint gate): - Coaddition (F-108): the factor closed set C_PREPROCESS_FACTORS (off-table ⇒ E-14 rebin_factor); within-block means (Δλ weighting = area conservation T-76①, degenerating to equal weights when a uniform grid\'s Δλ are all equal); the tail-block rule (n%k≠0 drops the tail block, n_rebinned_pixels=⌊n/k⌋); σ_bin\'s general form (w_i²σ_i² + 2Σw_iw_jσ_iσ_jρ^|j−i|)/(Σw)², with the closed form kept only as the w≡1, σ_i≡σ special-case self-check (T-76②, 1e-12); rebin_gain=σ/σ_bin a spectrum-level scalar, null + CA-49③ when ρ is not echoed. - The plotting smooth (F-109): the boxcar produces only display_smoothed (a structural bit side by side with the numeric arrays); the numeric path receives only fit_array; it enters no hash and never turns stale (byte-identical responses, T-77②③). - F-112\'s leverage-endpoint gate lives on the S2 poly side (continuum.py); this file carries only preprocess{}\'s S2 four-key echo slots; S1/API-2 has no F-62 baseline ⇒ that path does not apply (null). Implementation registrations (where the spec does not pin items, restated verbatim in slice 2c\'s report): - F-111②\' candidate search: S1 has no continuum baseline (F-36 belongs to S3), so P1b runs C_BASE_ITER rounds of iterative clipping on F-54\'s second-difference residuals (threshold C_CLIP_NSIGMA, robust scale = C_MAD_SCALE × median|r−median(r)|; triples spanning V-10 gaps do not participate, the F-97④ family\'s prerequisite). After S2/S3 land, this re-hangs on F-36\'s baseline residuals with the candidate semantics unchanged. - F-110③\' fallback branch\'s sigma_method takes _proxy_sigma\'s actual result per F-54\'s vocabulary (second_diff/mad_window); the original\'s parenthetical "mixed when some rows have the column" is read under V-8\'s ragged semantics, and this implementation\'s fallback abandons the whole column (a non-ok verdict ⇒ the column is untrustworthy; there is no "partial keeping"). - Q-33\'s errcol_choice vocabulary follows the original {auto, proxy, as_provided}; receiving as_provided when verdict=ok ⇒ E-14 (reason=errcol_choice, Q-33\'s "allowed only when the verdict is not ok"); receiving proxy when verdict=ok is synonymous with err_policy=\'force_proxy\' (no CA-47②; CA-47②\' trigger domain is verdict≠ok). - V-21\'s "verdict after resampling" lands with P2\'s coaddition arithmetic: per-band E-04 (no_overlap/too_few_pixels) after coaddition is still refused at row level in the integration layer; the under-resolution gate is at F-108④/CA-49②. - F-108③\' "not echoed" domain for ρ (implementation discretion): rho_lag1=None (unestimable, CA-21) or 0 ≤ r ≤ C_RHO_MIN (the positive side below the AR(1) threshold ⇒ F-55\'s white-noise exemption domain) ⇒ rebin_gain=null + CA-49③; **a negative r is always echoed** (F-108③\' "the domain may be negative" and CA-49④\' negative-ρ branch must stay reachable, T-76⑤\' ρ=−0.9 case). When ρ is not echoed, σ_bin\'s **propagation synthesis** takes ρ=0 (the same convention as F-55\'s existing white-noise exemption not inflating corr_infl over that domain), but the benefit claim (rebin_gain) stays null — what F-108③\' "never take the ρ=0 fallback" forbids is passing 0 off as a correlation estimate to claim a benefit, not forbidding downstream propagation from having numbers. - F-108②\' weights: w_i = Δλ_i (masked pixels get weight 0, F-106①\' order: mask first, then coadd); a block\'s representative wavelength = the unmasked pixels\' Δλ-weighted mean (discretion: the spec pins no representative-element rule). dlam_after_aa = the median Δλ of the complete blocks\' representative λ sequence ("describes complete blocks only"). - F-108③\' rebin_gain denominator: the spectrum-level scalar takes the median of all blocks\' σ_bin (the counterpart of the numerator\'s median(σ_i); the spec pins only "the denominator takes the general form\'s within-block synthesized value", with the cross-block median a discretion). - F-109\' response echo discretion: preprocess.smooth_px is always 0 in the response — smoothing is pure frontend drawing (F-109⑤), and the server does only Q-33\'s form validation (out of range E-14) and the display_smoothed structural bit; echoing the request value would make the smoothing-on/off responses (including the JSON export\'s raw text) differ, conflicting with T-77②③. - F-112\' CA-48② (nonpos_frac and cond_2 both over) is assembled by continuum.fit_poly (nonpos_frac passed in by API-3\'s fitting region); S1/API-2 has no F-62 baseline ⇒ the S2 four keys are always null/[].'
 import hashlib
 import math
 from dataclasses import dataclass, field
@@ -78,14 +16,14 @@ from .constants import (C_MASK_ABS_TABLE, C_MASK_EMIS_TABLE, C_MAX_EXCLUDE,
                         C_RHO_MIN)
 from .reader import SpecLoadError
 
-# F-110① 六值闭集（判定序即本元组的序；命中即停，只回显一个值）
+# F-110①' six-value closed set (the verdict order is this tuple's order; stop on first hit, echo one value only)
 ERRCOL_VERDICTS = ('ok', 'all_zero', 'constant', 'nonfinite', 'negative',
                    'flat_relative')
-# Q-33 词表（原文闭集；U-53 的二选一 = proxy / as_provided，auto 是未确认时的缺省）
+# Q-33's vocabulary (the original closed set; U-53's either/or = proxy / as_provided, with auto the unconfirmed default)
 ERRCOL_CHOICES = ('auto', 'proxy', 'as_provided')
 
 
-# ─── F-80①–④ 规范化序列化（全文唯一载体；自 photometry.py 迁入，逐字节同行为） ──
+# F-80①–④' canonical serialization (the sole carrier in the whole text; migrated from photometry.py, behavior byte-identical)
 
 def f80_val(v):
     if v is None:
@@ -103,9 +41,9 @@ def f80_val(v):
     if isinstance(v, str):
         return '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
     if isinstance(v, dict):
-        # F-80①：dict 按"排序后的 (key, value) 对"序列化（递归适用）——否则
-        # dict 落入 list 分支只得键名，缓存键对 anchor_rows/custom_curves 的
-        # 值变化不敏感，会命中错误缓存（ST-3）。
+        # F-80①: dicts serialize as "sorted (key, value) pairs" (applied recursively) — otherwise
+        # a dict falls into the list branch yielding only key names, and the cache key would be insensitive to changes in
+        # anchor_rows/custom_curves' values, hitting the wrong cache (ST-3).
         return '{' + ','.join(f80_val(k) + ':' + f80_val(v[k])
                               for k in sorted(v, key=str)) + '}'
     return '[' + ','.join(f80_val(x) for x in v) + ']'
@@ -116,10 +54,10 @@ def f80_hash(seq, n=12):
                           .encode('utf-8')).hexdigest()[:n]
 
 
-# ─── F-107①：四类掩膜归一（并集成布尔标志位数组后才算 mask_hash） ─────────
+# F-107①: the four mask kinds normalized (mask_hash computed only after unioning into a boolean flag array)
 
 def _dedupe(segs):
-    """保序去重（精确同段；浮点为请求原值，V-13 过滤后比较）。"""
+    "Order-preserving deduplication (exactly identical segments; floats are the request's original values, compared after V-13 filtering)."
     out = []
     for s in segs:
         if s not in out:
@@ -128,8 +66,7 @@ def _dedupe(segs):
 
 
 def _v13_filter(segs, lam_min, lam_max):
-    """V-13：每段须 lo<hi 且与谱覆盖至少部分重叠；退化/无效段被忽略并回显
-    （不进哈希）。返回（有效段 [[lo,hi],…按 (lo,hi) 升序], 忽略数）。"""
+    'V-13: each segment must have lo<hi and overlap the spectral coverage at least partially; degenerate/invalid segments are ignored and echoed (they do not enter the hash). Returns (the valid segments [[lo,hi],… ascending by (lo,hi)], the ignore count).'
     out, ignored = [], 0
     for seg in segs:
         try:
@@ -146,19 +83,7 @@ def _v13_filter(segs, lam_min, lam_max):
 
 
 def merge_masks(lam, user_ranges, absorber_ranges=None):
-    """五类并集（F-107①）。返回 dict：
-      abs / emis / user / absorber —— 各类 V-13 过滤后的段数组（哈希第 1–4 槽，
-      精确重复段去重：同一段经 U-13 与 U-50 重复申报不改变掩膜与哈希，W-36）；
-      merged —— 五类并集（第 5 槽；排序去重、不合并重叠段，重叠去重由布尔数组
-                天然完成，n_masked_pixels 计像素不计段）；
-      mask_bool —— bool[n] 标志位数组（F-106③：不截断、不插值，全谱等长）；
-      n_masked —— 被掩像素总数；n_ignored —— 被忽略的用户段数（CA-10 回显）。
-
-    P1b 实际生效三类：abs/emis 来自常量表按 F-72①② 默认剔除（V-13 过滤后与
-    覆盖无重叠的谱上为空数组 ⇒ 与 P1 的空槽逐字节同值，T-75① 不破）；absorber
-    属 P3d（F-103①：吸收系统掩膜第五类——U-48 开且前置满足时由识别通路给出
-    蓝侧 IGM 段；库内现状前置缺 ⇒ 恒空，各槽与 P3c 基线逐字节同值，T-72① 不破）。
-    """
+    "The five-kind union (F-107①). Returns a dict: abs / emis / user / absorber — each kind's V-13-filtered segment arrays (hash slots 1–4, with exactly duplicated segments deduplicated: the same segment declared twice via U-13 and U-50 does not change the mask or the hash, W-36); merged — the five kinds' union (the 5th slot; sorted and deduplicated without merging overlaps, with overlap dedup done naturally by the boolean array, n_masked_pixels counting pixels not segments); mask_bool — the bool[n] flag array (F-106③: no truncation, no interpolation, spectrum-length); n_masked — the total masked pixel count; n_ignored — the count of ignored user segments (echoed by CA-10). P1b's actually effective three kinds: abs/emis come from the constants table, removed by default per F-72①② (on spectra where they have no coverage overlap after V-13 filtering they are empty arrays ⇒ byte-identical to P1's empty slots, T-75① unbroken); absorber belongs to P3d (F-103①: the absorber-system mask's fifth kind — when U-48 is on and prerequisites hold, the identification path supplies the blue-side IGM segments; the in-catalog status quo lacks the prerequisites ⇒ always empty, every slot byte-identical to the P3c baseline, T-72① unbroken)."
     lam = np.asarray(lam, dtype=float)
     lam_min, lam_max = float(lam[0]), float(lam[-1])
     abs_segs, _ig1 = _v13_filter([[s[0], s[1]] for s in C_MASK_ABS_TABLE],
@@ -166,16 +91,15 @@ def merge_masks(lam, user_ranges, absorber_ranges=None):
     emis_segs, _ig2 = _v13_filter([[s[0], s[1]] for s in C_MASK_EMIS_TABLE],
                                   lam_min, lam_max)
     user_segs, n_ignored = _v13_filter(user_ranges, lam_min, lam_max)
-    user_segs = _dedupe(user_segs)                        # W-36：同段不双计
+    user_segs = _dedupe(user_segs)                        # W-36: the same segment is never double-counted
     absorber_segs, _ig3 = _v13_filter([[s[0], s[1]] for s in
                                        list(absorber_ranges or [])],
                                       lam_min, lam_max)
     absorber_segs = _dedupe(absorber_segs)
     merged = _dedupe(sorted(abs_segs + emis_segs + user_segs + absorber_segs,
                             key=lambda s: (s[0], s[1])))
-    if len(merged) > C_MAX_EXCLUDE:                       # F-107⑤：并集后仍受此限
-        raise SpecLoadError('E-07', f'五类掩膜并集后段数 {len(merged)} 超过上限 '
-                                    f'{C_MAX_EXCLUDE}', reason='too_many_masks')
+    if len(merged) > C_MAX_EXCLUDE:                       # F-107⑤: still bounded by this after the union
+        raise SpecLoadError('E-07', f"After the union of the five mask classes, the number of segments {len(merged)} exceeds the upper limit {C_MAX_EXCLUDE}", reason='too_many_masks')
     mask_bool = np.zeros(lam.size, dtype=bool)
     for lo, hi in merged:
         mask_bool |= (lam >= lo) & (lam <= hi)
@@ -185,12 +109,7 @@ def merge_masks(lam, user_ranges, absorber_ranges=None):
 
 
 def mask_hash(masks, lam, spec_hash):
-    """§4.2 mask_hash 键序（实现载体；值域=V-13 过滤后的段数组 + 有效像素 RLE）。
-
-    四类段数组（F-107① 序：大气/天光/用户/吸收系统）→ 并集 → 有效像素布尔数组
-    游程编码（首段恒 false 计数）→ spec_hash。P1 行为逐字节兼容：仅用户类非空
-    且自动表零命中时各槽与 P1 同值。
-    """
+    "§4.2's mask_hash key order (the implementation carrier; the value domain = the segment arrays after V-13 filtering + the valid-pixel RLE). The four kinds of segment arrays (F-107① order: atmospheric/sky/user/absorber systems) → union → run-length encoding of the valid-pixel boolean array (the first run is always a false count) → spec_hash. P1 behavior is byte-compatible: when only the user kind is non-empty and the automatic tables hit zero, every slot matches P1."
     lam = np.asarray(lam, dtype=float)
     valid = ~np.asarray(masks['mask_bool'], dtype=bool)
     rle, cur, n = [], False, 0
@@ -207,32 +126,15 @@ def mask_hash(masks, lam, spec_hash):
 
 def preprocess_hash(mask_hash_, factor, errcol_verdict_, errcol_accepted,
                     spec_hash, version=C_SPEC_PHOT_VERSION):
-    """§4.2 preprocess_hash 行（输入集的唯一载体在那一行）：键按序 =
-    {factor, mask_hash, errcol_verdict, errcol_accepted, spec_hash, 版本戳本身}；
-    编码细则同 F-80①–④。smooth_px 有意不在键集（F-109⑤ 平滑不进哈希）。"""
+    "§4.2's preprocess_hash row (the sole carrier of the input set is that row): keys in order = {factor, mask_hash, errcol_verdict, errcol_accepted, spec_hash, 版本戳本身}; encoding details per F-80①–④. smooth_px is deliberately not in the key set (F-109⑤: smoothing does not enter the hash)."
     return f80_hash([factor, mask_hash_, errcol_verdict_, errcol_accepted,
                      spec_hash, version])
 
 
-# ─── F-110①：误差列退化判定（六值闭集、判定序唯一、命中即停） ─────────────
+# F-110①: the error-column degradation verdict (a six-value closed set, a unique verdict order, stopping on first hit)
 
 def errcol_verdict(flux, flux_err):
-    """F-110①/V-22。统计域 = V-3a 规范化后**有限 σ 的行**，记 n_err。
-
-    判定序（唯一、命中即停、只回显一个值）：
-      1 negative   任一 σ<0（不计数即判）
-      2 nonfinite  非有限 σ 占比 > C_ERRCOL_BAD_FRAC（先于 3–6：整列不可信成因）
-      3 all_zero   median(|σ|)=0（有限行上取）
-      4 constant   n_err≥30 且 std(σ)/median(|σ|) < C_ERRCOL_REL_SPREAD_TOL
-      5 flat_relative 只在 median(|F|)>0 时评估（|F_i|≥median(|F|) 的有限行上
-                     r_i=σ_i/|F_i| 的相对散布；median(|F|)≤0 ⇒ 本步不命中）
-      6 ok         前五步都不命中
-    n_err<30（与 CA-21 同数同口径）⇒ 第 4/5 步跳过；末位 ok 仍可写但必须同挂
-    CA-21（ca21=True）。无误差列（flux_err=None）⇒ 'ok'、n_err=0（F-110⑤：
-    代理本来就是默认通路，本条判的是"列在但可不可信"）。
-    消光改正作用在到达地球的波长上（F-106① 次序），本判定在消光之后以
-    flux_corr 调用；常数性消光因子使 r_i 的相对散布不变，判定域不受影响。
-    """
+    "F-110①/V-22. The statistics domain = the **finite-σ rows** after V-3a's normalization, counted as n_err. The verdict order (unique, stopping on first hit, echoing one value only): 1 negative — any σ<0 (judged without counting). 2 nonfinite — the non-finite σ fraction > C_ERRCOL_BAD_FRAC (before 3–6: causes that make the whole column untrustworthy). 3 all_zero — median(|σ|)=0 (taken over finite rows). 4 constant — n_err≥30 and std(σ)/median(|σ|) < C_ERRCOL_REL_SPREAD_TOL. 5 flat_relative — evaluated only when median(|F|)>0 (the relative scatter of r_i=σ_i/|F_i| over the finite rows with |F_i|≥median(|F|); median(|F|)≤0 ⇒ this step cannot hit). 6 ok — none of the first five hit. With n_err<30 (the same number and convention as CA-21) ⇒ steps 4/5 are skipped; a final ok can still be written but must also raise CA-21 (ca21=True). No error column (flux_err=None) ⇒ 'ok', n_err=0 (F-110⑤: the proxy is the default pathway anyway; this verdict judges whether a present column is trustworthy). The extinction correction acts on wavelengths arriving at Earth (F-106①' order), so this verdict is invoked with flux_corr after extinction; a constant extinction factor leaves r_i's relative scatter unchanged and the verdict domain unaffected."
     if flux_err is None:
         return {'verdict': 'ok', 'n_err': 0, 'ca21': False}
     s = np.asarray([np.nan if e is None else float(e) for e in flux_err],
@@ -247,19 +149,19 @@ def errcol_verdict(flux, flux_err):
     def _out(v):
         return {'verdict': v, 'n_err': n_err, 'ca21': False}
 
-    if bool(np.any(s[fin] < 0)):                          # 第 1 步
+    if bool(np.any(s[fin] < 0)):                          # Step 1
         return _out('negative')
-    if (n_total - n_err) / n_total > C_ERRCOL_BAD_FRAC:   # 第 2 步
+    if (n_total - n_err) / n_total > C_ERRCOL_BAD_FRAC:   # Step 2
         return _out('nonfinite')
-    if n_err == 0:                                        # 全非有限已被第 2 步接住
+    if n_err == 0:                                        # All-non-finite was already caught by step 2
         return _out('nonfinite')
     sv = s[fin]
     med_abs = float(np.median(np.abs(sv)))
-    if med_abs == 0.0:                                    # 第 3 步
+    if med_abs == 0.0:                                    # Step 3
         return _out('all_zero')
-    if n_err >= 30:                                       # 点数总则：4/5 步可判域
+    if n_err >= 30:                                       # The sample-size rule: steps 4/5's decidable domain
         if float(np.std(sv)) / med_abs < C_ERRCOL_REL_SPREAD_TOL:
-            return _out('constant')                       # 第 4 步（保守先判）
+            return _out('constant')                       # Step 4 (conservative first)
         abs_f = np.abs(f[:n_total][fin])
         med_f = float(np.median(abs_f))
         if med_f > 0:
@@ -267,29 +169,15 @@ def errcol_verdict(flux, flux_err):
             r = sv[sel] / abs_f[sel]
             med_r = float(np.median(r))
             if med_r > 0 and float(np.std(r)) / med_r < C_ERRCOL_REL_SPREAD_TOL:
-                return _out('flat_relative')              # 第 5 步
-    ca21 = n_err < 30                                     # 末位 ok + 点数总则
+                return _out('flat_relative')              # Step 5
+    ca21 = n_err < 30                                     # The final ok + the sample-size rule
     return {'verdict': 'ok', 'n_err': n_err, 'ca21': ca21}
 
 
-# ─── F-111②③：σ 裁剪只找候选（T-79③：未经 U-52 确认前掩膜不变） ───────────
+# F-111②③: σ clipping only finds candidates (T-79③: the mask is unchanged before U-52's confirmation)
 
 def outlier_candidates(lam, flux):
-    """C_BASE_ITER 次 σ 裁剪找离群候选（只标记，不剔除）。
-
-    S1 无基线（F-36 属 S3），候选在 F-54 的二阶差分残差上找（登记见模块
-    docstring）：r_i = 2F_i − F_{i−j} − F_{i+j}（j=C_SIGMA_STRIDE），稳健尺度
-    s = C_MAD_SCALE × median|r − median(r)|（≈ r 的逐像素 σ），|r−median(r)| >
-    C_CLIP_NSIGMA × s 判候选；迭代 C_BASE_ITER 次（已标点退出尺度重估）。跨
-    V-10 间隙的三联不参与（F-97④：非等距网格上核方差前提破坏）。覆盖内点数
-    < 30 ⇒ 不可判（与 CA-21 同数同口径），返回全零。
-
-    返回 (n_flagged, segments, over_frac)：
-      segments —— 连续被标像素并成 [lo,hi] 段（U-52 逐段确认的载体，随
-                  CA-10/outlier_flagged 告警回显）；
-      over_frac —— 待剔点数 > C_CLIP_MAX_FRAC × 覆盖内点数（F-111③ ⇒ CA-47④，
-                  不提供剔除按钮）。
-    """
+    "C_BASE_ITER rounds of σ clipping to find outlier candidates (marking only, never removing). S1 has no baseline (F-36 belongs to S3), so candidates are sought on F-54's second-difference residuals (registered in the module docstring): r_i = 2F_i − F_{i−j} − F_{i+j} (j=C_SIGMA_STRIDE), robust scale s = C_MAD_SCALE × median|r − median(r)| (≈ r's per-pixel σ), with |r−median(r)| > C_CLIP_NSIGMA × s judging a candidate; iterating C_BASE_ITER times (marked points exit the scale re-estimation). Triples spanning V-10 gaps do not participate (F-97④: the kernel-variance premise breaks on non-uniform grids). Fewer than 30 in-coverage points ⇒ undecidable (the same number and convention as CA-21), returning all zeros. Returns (n_flagged, segments, over_frac): segments — continuously marked pixels merged into [lo,hi] segments (the carrier of U-52's segment-by-segment confirmation, echoed in the CA-10/outlier_flagged warnings); over_frac — the pending-removal count > C_CLIP_MAX_FRAC × the in-coverage count (F-111③ ⇒ CA-47④, no removal button offered)."
     lam = np.asarray(lam, dtype=float)
     f = np.asarray(flux, dtype=float)
     n = f.size
@@ -337,12 +225,10 @@ def outlier_candidates(lam, flux):
     return n_flagged, segments, bool(n_flagged > C_CLIP_MAX_FRAC * n)
 
 
-# ─── F-108：合束算术（P2 切片 2c：块内平均/面积守恒/σ 通式/rebin_gain/CA-49） ──
+# F-108: the coaddition arithmetic (P2 slice 2c: within-block means/area conservation/the σ general form/rebin_gain/CA-49)
 
 def _dlam_array(lam):
-    """逐像素 Δλ（内部取相邻中点式 (λ_{i+1}−λ_{i−1})/2，两端单侧），非均匀网格
-    按 V-9 聚合后的原生网格计（F-108②：非均匀按 Δλ 加权；均匀网格 Δλ 全等 ⇒
-    自动退化为等权，两例共用同一算术）。"""
+    'Per-pixel Δλ (internally the adjacent-midpoint form (λ_{i+1}−λ_{i−1})/2, one-sided at the ends), computed on the native grid after V-9 aggregation for non-uniform grids (F-108②: non-uniform is Δλ-weighted; uniform grids have identical Δλ ⇒ automatically degenerate to equal weights, both cases sharing the same arithmetic).'
     lam = np.asarray(lam, dtype=float)
     d = np.empty(lam.size, dtype=float)
     if lam.size == 1:
@@ -355,10 +241,7 @@ def _dlam_array(lam):
 
 
 def sigma_bin_general(sigma_i, w_i, rho):
-    """F-108③ **通式**（全文唯一定义处）：
-      σ_bin² = [Σ w_i²σ_i² + 2·Σ_{i<j} w_i w_j σ_i σ_j ρ^{j−i}] / (Σ w_i)²
-    w_i 为块内权重（Δλ 加权或等权），σ_i 逐像元代理 σ（F-54/F-97 通路），
-    ρ = F-55 在原始像元上估的 rho_lag1（AR(1)，定义域 (−1,1)，允许为负）。"""
+    "F-108③'s **general form** (the only definition site in the whole text): σ_bin² = [Σ w_i²σ_i² + 2·Σ_{i<j} w_i w_j σ_i σ_j ρ^{j−i}] / (Σ w_i)², where w_i are the within-block weights (Δλ-weighted or equal), σ_i the per-pixel proxy σ (the F-54/F-97 path), and ρ = F-55's rho_lag1 estimated on the raw pixels (AR(1), domain (−1,1), may be negative)."
     s = np.asarray(sigma_i, dtype=float)
     w = np.asarray(w_i, dtype=float)
     sw = float(np.sum(w))
@@ -373,9 +256,7 @@ def sigma_bin_general(sigma_i, w_i, rho):
 
 
 def sigma_bin_closed(k, sigma, rho):
-    """F-108③ 闭式（w≡1、σ_i≡σ 的**特例**，只作自检，T-76② 断言到 1e-12）：
-      σ_bin² = σ²·[k + 2·Σ_{d=1}^{k−1}(k−d)·ρ^d] / k²
-    ρ=0 ⇒ σ/√k；ρ→1 ⇒ σ_bin→σ（无收益）。禁则：不得以 σ/√k 实现 rebin_gain。"""
+    "F-108③'s closed form (the **special case** w≡1, σ_i≡σ, for self-checking only, asserted by T-76② to 1e-12): σ_bin² = σ²·[k + 2·Σ_{d=1}^{k−1}(k−d)·ρ^d] / k². ρ=0 ⇒ σ/√k; ρ→1 ⇒ σ_bin→σ (no benefit). Prohibition: rebin_gain must not be implemented as σ/√k."
     k = int(k)
     if k < 1:
         return math.nan
@@ -385,13 +266,7 @@ def sigma_bin_closed(k, sigma, rho):
 
 
 def rebin_blocks(lam, mask_bool, factor):
-    """F-108② 的分块：完整块列表 [(idx, w), …] + 元信息。
-
-    尾块规则（全文唯一）：n % k ≠ 0 时**丢弃**不足 k 的最后一个尾块 ⇒
-    n_rebinned_pixels = ⌊n/k⌋；被丢像元数不另立键（n 与 k 均回显 ⇒ 可复算），
-    由 TXT-27 摘要行写明。被掩像素权重置 0（F-106① 次序：先掩膜后合束 ⇒
-    被掩像素不参与块均值，否则已剔尖峰仍以 1/k 权重漏进结果）。
-    w_i = Δλ_i（均匀网格自动退化为等权，T-76① 面积守恒两例同源）。"""
+    "F-108②'s blocking: the complete block list [(idx, w), …] + metadata. Tail-block rule (unique in the whole text): when n % k ≠ 0, **discard** the last tail block shorter than k ⇒ n_rebinned_pixels = ⌊n/k⌋; the number of dropped pixels gets no separate key (both n and k are echoed ⇒ recomputable), stated in the TXT-27 summary line. Masked pixels get weight 0 (F-106① ordering: mask first, then coadd ⇒ masked pixels do not enter block means, otherwise already-removed spikes would leak into the result with 1/k weight). w_i = Δλ_i (uniform grids automatically degenerate to equal weights; T-76①'s two area-conservation cases share the same source)."
     lam = np.asarray(lam, dtype=float)
     valid = ~np.asarray(mask_bool, dtype=bool)
     dlam = _dlam_array(lam)
@@ -408,9 +283,7 @@ def rebin_blocks(lam, mask_bool, factor):
 
 
 def combine_blocks(values, blocks):
-    """按 rebin_blocks 的块做加权平均（F：块内均值；λ：块代表波长）。
-    无有效贡献（全掩/全非有限）⇒ NaN；非有限值与被掩像素一起退出权重并
-    归一化（面积守恒断言域 = 未掩且有限的完整块，T-76①）。"""
+    "Weighted average per rebin_blocks' blocks (F: within-block mean; λ: the block's representative wavelength). No valid contribution (all masked/all non-finite) ⇒ NaN; non-finite values exit the weights together with masked pixels and the weights renormalize (the area-conservation assertion domain = complete blocks unmasked and finite, T-76①)."
     v = np.asarray(values, dtype=float)
     out = np.full(len(blocks), np.nan)
     for b, (idx, w) in enumerate(blocks):
@@ -422,7 +295,7 @@ def combine_blocks(values, blocks):
 
 
 def sigma_bin_blocks(sigma_px, blocks, rho):
-    """逐块 σ_bin（F-108③ 通式逐块代入；被掩/非有限 σ 像素不参与权重）。"""
+    "Per-block σ_bin (F-108③'s general form substituted per block; masked/non-finite-σ pixels take no part in the weights)."
     s = np.asarray(sigma_px, dtype=float)
     out = np.full(len(blocks), np.nan)
     for b, (idx, w) in enumerate(blocks):
@@ -430,8 +303,8 @@ def sigma_bin_blocks(sigma_px, blocks, rho):
         if not bool(np.any(ok)):
             continue
         if not bool(np.all(ok)):
-            # F-108③：保留原块内下标传 w=0（非有限 σ 像素置 w=0），ρ^{j−i} 指数
-            # 按原下标计，不压缩序（压缩会改变相关项的 j−i）
+            # F-108③: keep the original within-block indices passing w=0 (non-finite-σ pixels set w=0), with the ρ^{j−i} exponents
+            # computed on the original indices, never compressing the order (compression would change the correlation terms' j−i)
             w = np.where(ok, w, 0.0)
             sv = np.where(np.isfinite(s[idx]), s[idx], 0.0)
             out[b] = sigma_bin_general(sv, w, rho)
@@ -441,34 +314,21 @@ def sigma_bin_blocks(sigma_px, blocks, rho):
 
 
 def rho_effective(rho):
-    """F-108③ ρ 的有效域裁决（实现登记见模块 docstring）：rho_lag1 未回显
-    （None，或 0 ≤ r ≤ C_RHO_MIN 的正侧白噪声豁免域）⇒ 传播合成取 0.0 且
-    收益不可声明；负 r 恒回显（CA-49④ 必须可达）。返回 (rho_eff, rho_echoed)。"""
+    "F-108③'s valid-domain adjudication of ρ (the implementation registration is in the module docstring): when rho_lag1 is not echoed (None, or the positive-side white-noise exemption domain 0 ≤ r ≤ C_RHO_MIN) ⇒ propagation synthesis takes 0.0 and the benefit cannot be claimed; negative r is always echoed (CA-49④ must be reachable). Returns (rho_eff, rho_echoed)."
     if rho is None or (0.0 <= float(rho) <= C_RHO_MIN):
         return 0.0, False
     return float(rho), True
 
 
 def px_per_fwhm_after(fwhm_aa, dlam_after_aa):
-    """抽后每分辨率元的等效采样点数（F-108④ 下限闸门的判定量）。
-    仪器 FWHM 不可得（r_source='none'，F-69 全库现状）⇒ None ⇒ 闸门无从判定
-    ⇒ 合束仍可用但必挂 CA-47③；fwhm 已知时 = FWHM/Δλ_after（Δλ ≤ FWHM/
-    C_DLAM_OVER_FWHM_MAX 的对偶表述）。"""
+    "The effective samples per resolution element after resampling (the verdict quantity of F-108④'s lower-bound gate). When the instrument FWHM is unavailable (r_source='none', the current whole-catalog state of F-69) ⇒ None ⇒ the gate cannot be evaluated ⇒ coadding remains usable but must carry CA-47③; with fwhm known = FWHM/Δλ_after (the dual statement of Δλ ≤ FWHM/C_DLAM_OVER_FWHM_MAX)."
     if fwhm_aa is None or not dlam_after_aa or dlam_after_aa <= 0:
         return None
     return float(fwhm_aa) / float(dlam_after_aa)
 
 
 def rebin_stage(lam, flux, sigma_px, mask_bool, factor, rho):
-    """F-108②③⑤ 合束主通路（API-2/API-3 同一入口），返回 dict：
-      lam / flux / sigma / mask_bool —— 抽后网格（PreprocessedSpectrum 新形态）
-      n_rebinned_pixels / n_dropped / dlam_after_aa / rebin_gain —— §4.2 回显键
-      rho_eff / rho_echoed —— ρ 有效域裁决（docstring 登记的裁量）
-      blocks —— 块表（同一权重可再施加于其它数组，如未改正通量的 delta_a 比对）
-      echo —— response_block 的 rebin 四键
-    rebin_gain = median(σ_i)/median(σ_bin)：分子取覆盖内有限未掩行 median(σ_i)
-    （保守，不取最大 σ_i），分母取全块 σ_bin 的中位（谱级标量）；ρ 未回显 ⇒
-    null（键在场，F-108③）。factor=1 不进本函数（恒等态短路在调用方）。"""
+    "F-108②③⑤' coaddition main path (one entry for API-2/API-3), returning a dict: lam / flux / sigma / mask_bool — the post-resample grid (PreprocessedSpectrum's new form); n_rebinned_pixels / n_dropped / dlam_after_aa / rebin_gain — §4.2's echo keys; rho_eff / rho_echoed — ρ's valid-domain adjudication (the discretion registered in the docstring); blocks — the block table (the same weights can be applied to other arrays, e.g. the uncorrected flux's delta_a comparison); echo — response_block's rebin four keys. rebin_gain = median(σ_i)/median(σ_bin): the numerator takes the median(σ_i) over in-coverage finite unmasked rows (conservative, not the max σ_i), the denominator the median of all blocks' σ_bin (a spectrum-level scalar); ρ not echoed ⇒ null (the key present, F-108③). factor=1 never enters this function (the identity-state short-circuit is at the caller)."
     blocks, meta = rebin_blocks(lam, mask_bool, factor)
     lam_rb = combine_blocks(np.asarray(lam, dtype=float), blocks)
     flux_rb = combine_blocks(flux, blocks)
@@ -476,11 +336,11 @@ def rebin_stage(lam, flux, sigma_px, mask_bool, factor, rho):
     sig_rb = sigma_bin_blocks(sigma_px, blocks, rho_eff)
     mb = np.asarray(mask_bool, dtype=bool)
     mask_rb = np.array([bool(np.all(mb[idx])) for idx, _w in blocks], dtype=bool)
-    # dlam_after_aa：完整块代表 λ 序列的中位 Δλ（"只描述完整块"，F-108②）
+    # dlam_after_aa: the median Δλ of the complete blocks' representative λ sequence ("describes complete blocks only", F-108②)
     dlam_after = (float(np.median(np.diff(lam_rb[np.isfinite(lam_rb)])))
                   if np.count_nonzero(np.isfinite(lam_rb)) > 1
                   else float(np.median(meta['dlam']) * factor))
-    # rebin_gain：谱级标量（F-108③ 唯一定义处；ρ 未回显 ⇒ null）
+    # rebin_gain: a spectrum-level scalar (F-108③' sole definition site; ρ not echoed ⇒ null)
     s_all = np.asarray(sigma_px, dtype=float)
     dom = np.zeros(s_all.size, dtype=bool)
     for idx, w in blocks:
@@ -502,49 +362,31 @@ def rebin_stage(lam, flux, sigma_px, mask_bool, factor, rho):
 
 
 def ca49_warnings(factor, rebin_gain, px_per_fwhm_after, rho_echoed):
-    """CA-49 闭合触发集（§5.4 表：四支，factor>1 时任一成立），四支文案各自
-    可辨（不得把 ③④ 也写成"基本没收益"）。③（ρ 未回显 ⇒ rebin_gain=null）
-    与 ① 不并现：null 时 ① 无从判定（T-76⑤）。同屏提示并排比较需同一
-    preprocess_hash（F-107③/F-29①）。"""
+    'CA-49\'s closure trigger set (the §5.4 table: four branches, any holding when factor>1), with each branch\'s wording distinguishable (③④ must not also be written as "essentially no benefit"). ③ (ρ not echoed ⇒ rebin_gain=null) and ① never co-occur: with null, ① cannot be judged (T-76⑤). Side-by-side comparison on the same screen requires the same preprocess_hash (F-107③/F-29①).'
     k = int(factor)
     out = []
-    tail = ('与 curve_nodes、px_per_fwhm_after 同屏回显；要并排比较两个因子，'
-            '需要同一 preprocess_hash（F-107③/F-29①）')
+    tail = ('Echoed on screen together with curve_nodes and px_per_fwhm_after; comparing the two factors side by side requires the same preprocess_hash (F-107③/F-29①)')
     if not rho_echoed:
         out.append({'code': 'CA-49', 'reason': 'rebin_gain_no_rho',
-                    'message': '收益不可声明（CA-49③）：无相关估计（rho_lag1 未回'
-                               '显）⇒ rebin_gain=null，合束仍可用但不给收益声明'
-                               f'（F-108③）；{tail}'})
+                    'message': f"Benefit cannot be claimed (CA-49③): no correlation estimate (rho_lag1 not echoed back) ⇒ rebin_gain=null; coadding remains usable but no benefit claim is made (F-108③); {tail}"})
         return out
     if rebin_gain is not None and rebin_gain < C_REBIN_GAIN_MIN:
         out.append({'code': 'CA-49', 'reason': 'rebin_gain_low',
-                    'message': f'这次合束基本没有收益（CA-49①）：rebin_gain='
-                               f'{rebin_gain:.3g} < C_REBIN_GAIN_MIN='
-                               f'{C_REBIN_GAIN_MIN}，随机误差的下降抵不上通带'
-                               f'采样变粗（F-108⑤）；{tail}'})
+                    'message': f"This coaddition has essentially no benefit (CA-49①): rebin_gain={rebin_gain:.3g} < C_REBIN_GAIN_MIN={C_REBIN_GAIN_MIN}; the reduction in random error does not offset the coarsening of passband sampling (F-108⑤); {tail}"})
     if px_per_fwhm_after is not None and px_per_fwhm_after < C_CURVE_PX_PER_FWHM_MIN:
         out.append({'code': 'CA-49', 'reason': 'px_per_fwhm_after_low',
-                    'message': f'已粗到欠分辨（CA-49②）：抽后 px_per_fwhm_after='
-                               f'{px_per_fwhm_after:.3g} < C_CURVE_PX_PER_FWHM_MIN='
-                               f'{C_CURVE_PX_PER_FWHM_MIN}，与 factor=1 的差可能主'
-                               f'要由采样口径造成（F-108④）；{tail}'})
+                    'message': f"Already coarsened to under-resolution (CA-49②): after resampling px_per_fwhm_after={px_per_fwhm_after:.3g} < C_CURVE_PX_PER_FWHM_MIN={C_CURVE_PX_PER_FWHM_MIN}; the difference from factor=1 may mainly come from the sampling methodology (F-108④); {tail}"})
     if rebin_gain is not None \
             and rebin_gain > C_REBIN_GAIN_MAX_RATIO * math.sqrt(k):
         out.append({'code': 'CA-49', 'reason': 'rebin_gain_over_independent',
-                    'message': f'收益超过独立情形 ⇒ 相关估计可疑（CA-49④）：'
-                               f'rebin_gain={rebin_gain:.3g} > '
-                               f'C_REBIN_GAIN_MAX_RATIO·√k='
-                               f'{C_REBIN_GAIN_MAX_RATIO * math.sqrt(k):.3g}，'
-                               f'负 ρ 使 σ_bin < σ/√k（F-108③）；{tail}'})
+                    'message': f"Benefit exceeds the independent case ⇒ the correlation estimate is suspect (CA-49④): rebin_gain={rebin_gain:.3g} > C_REBIN_GAIN_MAX_RATIO·√k={C_REBIN_GAIN_MAX_RATIO * math.sqrt(k):.3g}; negative ρ makes σ_bin < σ/√k (F-108③); {tail}"})
     return out
 
 
-# ─── F-109：绘图平滑（结构隔离：只产出 display_smoothed，数值通路只接 fit_array） ──
+# F-109: the plotting smooth (structural isolation: it produces only display_smoothed; the numeric path receives only fit_array)
 
 def _boxcar_display(flux, px):
-    """F-109① 的箱式平滑算术（全宽 px 像元，逐点窗口内有限值均值）。
-    结果只作 display_smoothed 结构位（T-77① 的 AST 扫描域内它只以写入位置
-    出现在本文件），不进任何哈希、不进导出件、不进数值通路。"""
+    "F-109①'s box-smoothing arithmetic (full-width px elements, the mean of finite values within a per-point window). The result is only a display_smoothed structural bit (within T-77①'s AST scan domain it appears in this file only at its write site), never into any hash, export, or numeric path."
     f = np.asarray(flux, dtype=float)
     h = max(int(px) // 2, 0)
     out = np.full(f.size, np.nan)
@@ -556,19 +398,10 @@ def _boxcar_display(flux, px):
     return out
 
 
-# ─── Q-33：preprocess{} 请求形态校验 + P1b 期次闸（A-3/E-13） ──────────────
+# Q-33: preprocess{}'s request-form validation + the P1b phase gate (A-3/E-13)
 
 def validate_request(pp):
-    """Q-33 形态校验，返回 (factor, ranges, smooth_px, errcol_choice)。
-
-    factor ∈ C_PREPROCESS_FACTORS（表外 ⇒ E-14 rebin_factor；P2 切片 2c 起全集
-    放行，封闭集保证 sigma_bin 的相关核与 preprocess_hash 与 k 一一对应，
-    F-108①）。ranges 每段 lo<hi 且有限（E-14 preprocess_range）、逐类 ≤
-    C_MAX_EXCLUDE（E-07 too_many_masks，Q-2）。smooth ∈ {false} ∪ [1, 上限]
-    （Q-33）：JSON true 不在集合内 ⇒ E-14；开启值只做形态校验与 display_smoothed
-    结构位（F-109），数值通路与哈希不消费（响应逐字节同，T-77②③）。
-    errcol_choice ∈ ERRCOL_CHOICES。
-    """
+    "Q-33's form validation, returning (factor, ranges, smooth_px, errcol_choice). factor ∈ C_PREPROCESS_FACTORS (off-table ⇒ E-14 rebin_factor; the full set released since P2 slice 2c, with the closed set guaranteeing sigma_bin's correlation kernel, preprocess_hash, and k in one-to-one correspondence, F-108①). ranges: each segment lo<hi and finite (E-14 preprocess_range), per class ≤ C_MAX_EXCLUDE (E-07 too_many_masks, Q-2). smooth ∈ {false} ∪ [1, the cap] (Q-33): a JSON true is not in the set ⇒ E-14; enabled values get only form validation and the display_smoothed structural bit (F-109), consumed by neither the numeric path nor the hash (byte-identical responses, T-77②③). errcol_choice ∈ ERRCOL_CHOICES."
     factor_raw = pp.get('factor', 1)
     try:
         factor = float(factor_raw)
@@ -581,37 +414,31 @@ def validate_request(pp):
                 factor_k = int(k)
                 break
     if factor_k is None:
-        raise SpecLoadError('E-14', f'合束因子 {factor_raw!r} 不在闭集 '
-                                    f'{list(C_PREPROCESS_FACTORS)} 内（F-108①）',
+        raise SpecLoadError('E-14', f"The coaddition factor {factor_raw!r} is not in the closed set {list(C_PREPROCESS_FACTORS)} (F-108①)",
                             reason='rebin_factor')
     ranges = pp.get('ranges') or []
     if not isinstance(ranges, list):
-        raise SpecLoadError('E-14', 'preprocess.ranges 必须为数组（Q-33）',
+        raise SpecLoadError('E-14', 'preprocess.ranges must be an array (Q-33)',
                             reason='preprocess_range')
     if len(ranges) > C_MAX_EXCLUDE:
-        raise SpecLoadError('E-07', f'preprocess.ranges 段数超过上限 '
-                                    f'{C_MAX_EXCLUDE}（Q-2 逐类约束）',
+        raise SpecLoadError('E-07', f"The number of preprocess.ranges segments exceeds the upper limit {C_MAX_EXCLUDE} (the per-class constraints of Q-2)",
                             reason='too_many_masks')
     norm_ranges = []
     for seg in ranges:
         try:
             lo, hi = float(seg[0]), float(seg[1])
         except (TypeError, ValueError, IndexError):
-            raise SpecLoadError('E-14', f'preprocess.ranges 段 {seg!r} 必须为 '
-                                        '[lo, hi] 且 lo<hi（Q-33）',
+            raise SpecLoadError('E-14', f"The preprocess.ranges segment {seg!r} must be [lo, hi] with lo<hi (Q-33)",
                                 reason='preprocess_range')
         if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
-            raise SpecLoadError('E-14', f'preprocess.ranges 段 [{lo}, {hi}] 非法：'
-                                        '须有限且 lo<hi（Q-33）',
+            raise SpecLoadError('E-14', f"The preprocess.ranges segment [{lo}, {hi}] is invalid: it must be finite with lo<hi (Q-33)",
                                 reason='preprocess_range')
         norm_ranges.append([lo, hi])
     smooth = pp.get('smooth', False)
     smooth_px = 0
     if smooth is not False and smooth is not None:
         if isinstance(smooth, bool):
-            raise SpecLoadError('E-14', f'preprocess.smooth={smooth!r} 非法：'
-                                        '须为 false 或 [1, C_SMOOTH_BOX_MAX_PX] '
-                                        '内整数（Q-33 闭集不含布尔 true）',
+            raise SpecLoadError('E-14', f"preprocess.smooth={smooth!r} invalid: it must be false or an integer within [1, C_SMOOTH_BOX_MAX_PX] (the closed set of Q-33 does not include the boolean true)",
                                 reason='bad_enum')
         try:
             smooth_num = float(smooth)
@@ -619,31 +446,20 @@ def validate_request(pp):
             smooth_num = None
         if smooth_num is None or smooth_num != int(smooth_num) \
                 or not (1 <= smooth_num <= C_SMOOTH_BOX_MAX_PX):
-            raise SpecLoadError('E-14', f'preprocess.smooth={smooth!r} 非法：'
-                                        f'须为 false 或 [1, {C_SMOOTH_BOX_MAX_PX}] '
-                                        '内整数（Q-33）', reason='bad_enum')
+            raise SpecLoadError('E-14', f"preprocess.smooth={smooth!r} invalid: it must be false or an integer within [1, {C_SMOOTH_BOX_MAX_PX}] (Q-33)", reason='bad_enum')
         smooth_px = int(smooth_num)
     choice = pp.get('errcol_choice', 'auto')
     if choice not in ERRCOL_CHOICES:
-        raise SpecLoadError('E-14', f'preprocess.errcol_choice={choice!r} 非法：'
-                                    f'取值闭集 {list(ERRCOL_CHOICES)}（Q-33）',
+        raise SpecLoadError('E-14', f"preprocess.errcol_choice={choice!r} invalid: the closed set of values is {list(ERRCOL_CHOICES)} (Q-33)",
                             reason='bad_enum')
     return factor_k, norm_ranges, smooth_px, choice
 
 
-# ─── F-106④：PreprocessedSpectrum（S1/S2/S3 的唯一数据入口） ──────────────
+# F-106④: PreprocessedSpectrum (the sole data entry of S1/S2/S3)
 
 @dataclass
 class PreprocessedSpectrum:
-    """F-106④ 的字段集。掩膜是布尔标志位数组（③：不截断、不插值，等长）；
-    factor>1 时本结构持**抽后网格**（lam_aa/flux/flux_err/mask_bool/fit_array
-    全部为完整块的合束产物，flux_err=逐块 σ_bin），factor=1 时与
-    LoadedSpectrum 逐点相同（恒等态，T-75①）。fit_array 是数值通路唯一入口
-    （S1/S2/S3 的函数签名只接它）；display_smoothed 是 F-109 的结构位：
-    箱式平滑只写不读（T-77① 的 AST 扫描域内它只以写入位置出现在本文件），
-    不进任何哈希、不进导出件。口径声明（curve_kind/mag_system/weighting/
-    lambda_frame/消光口径）不进本结构 —— 照 LoadedSpectrum 原样透传
-    （F-106⑤：预处理不是第二条口径通路）。"""
+    "F-106④' field set. The mask is a boolean flag array (③: no truncation, no interpolation, equal length); with factor>1 this structure holds the **post-resample grid** (lam_aa/flux/flux_err/mask_bool/fit_array all being the complete blocks' coaddition products, with flux_err=the per-block σ_bin), and with factor=1 it is point-identical to LoadedSpectrum (the identity state, T-75①). fit_array is the numeric path's sole entry (S1/S2/S3's function signatures accept only it); display_smoothed is F-109's structural bit: the box smoothing is written only, never read (within T-77①' AST scan domain it appears in this file only at its write site), never into any hash or export. The convention declarations (curve_kind/mag_system/weighting/lambda_frame/the extinction convention) do not enter this structure — passed through as LoadedSpectrum carries them (F-106⑤: preprocessing is not a second convention path)."
     lam_aa: np.ndarray
     flux: np.ndarray
     flux_err: Optional[list]
@@ -655,11 +471,7 @@ class PreprocessedSpectrum:
 
 
 def build_spectrum(ls, flux_corr, masks, factor=1, rebin=None, smooth_px=0):
-    """LoadedSpectrum + 消光改正流量 + 掩膜并集 → PreprocessedSpectrum。
-
-    factor>1 时 rebin=rebin_stage(...) 的产物替换本结构网格（S1/S2/S3 只看到
-    抽后数据，F-106④ 唯一入口）；smooth_px>0 时另产出 display_smoothed
-    （F-109①，与数值数组并列，绝不回流 fit_array）。"""
+    "LoadedSpectrum + extinction-corrected flux + the mask union → PreprocessedSpectrum. When factor>1, rebin is replaced by rebin_stage(...)'s product on this structure's grid (S1/S2/S3 only see the resampled data, F-106④'s sole entry); with smooth_px>0, display_smoothed is additionally produced (F-109①, side by side with the numeric array, never flowing back into fit_array)."
     lam = np.asarray(ls['lam_aa'], dtype=float)
     fc = np.asarray(flux_corr, dtype=float)
     if rebin is not None and factor > 1:
@@ -687,13 +499,7 @@ def build_spectrum(ls, flux_corr, masks, factor=1, rebin=None, smooth_px=0):
 
 def response_block(masks, mask_h, pp_h, factor, identity, verdict, accepted,
                    n_outlier, outlier_over, rebin=None, s2=None):
-    """§4.2 preprocess{} 18 键（键集与键序的唯一载体在那行，恒等态下各键取
-    默认值、禁止省略键）。rebin=rebin_stage 的 echo（factor>1 时给）覆盖合束
-    四键；s2=dict(n_high_leverage, baseline_edge_spread,
-    edge_spread_after_downgrade, suggested_edge_ranges) 仅在有 poly 拟合的
-    API-3 请求上给（F-112 属 S2 poly 通路），S1/API-2 与无 poly 的 API-3 取
-    null/[]（该通路不适用：S1 无 F-62 基线，§4.2 行原文）。smooth_px 恒 0
-    （F-109⑤ 纯前端绘制；响应在开/关平滑下逐字节同，T-77②③）。"""
+    "§4.2's preprocess{} 18 keys (the sole carrier of the key set and key order is that row; in the identity state each key takes its default and omitting keys is forbidden). rebin = rebin_stage's echo (given when factor>1) covers the four coaddition keys; s2=dict(n_high_leverage, baseline_edge_spread, edge_spread_after_downgrade, suggested_edge_ranges) is given only on API-3 requests with a poly fit (F-112 belongs to the S2 poly path), while S1/API-2 and API-3 without poly take null/[] (the path does not apply: S1 has no F-62 baseline, the §4.2 row's original text). smooth_px is always 0 (F-109⑤ pure frontend drawing; the response is byte-identical with smoothing on or off, T-77②③)."
     reb = rebin or {}
     factor = int(factor)
     s2 = s2 or {}

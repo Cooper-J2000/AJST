@@ -39,18 +39,7 @@ CATALOG_DERIVED_IDS = ("at2017gfo", "ep250108a", "sn2002ap", "sn2006aj")
 # ── axis 2 placeholder: the 7th fingerprint (F-52) ───────────────────────────
 
 def rows_sha256(rows) -> str:
-    """sha256 over the frozen row set, sorted by (time, band).
-
-    `rows` yields `(band, time, mag, mag_err, mag_system, upperlimit, discard)`
-    tuples; each becomes one `"band|time|mag|mag_err|mag_system|upperlimit|discard"`
-    line.  Token recipe (D-5, finalised in P2 and shared byte-for-byte with the
-    frozen CSV, extract.py `token`): None → empty, bool → `true`/`false`,
-    float → `repr` (round-trip exact), everything else `str`.
-
-    审核更正（P3-2）：排序键按 F-52 字面 = (time, band) 升序，而不是 join 后
-    整行串（那是 band 主序）。配方只由本函数定义，建面与活库重算共用（取数
-    管线同一份），改配方后 library.json 的登记值需重烙印。
-    """
+    'sha256 over the frozen row set, sorted by (time, band). `rows` yields `(band, time, mag, mag_err, mag_system, upperlimit, discard)` tuples; each becomes one `"band|time|mag|mag_err|mag_system|upperlimit|discard"` line. Token recipe (D-5, finalised in P2 and shared byte-for-byte with the frozen CSV, extract.py `token`): None → empty, bool → `true`/`false`, float → `repr` (round-trip exact), everything else `str`. Review correction (P3-2): the sort key follows F-52\'s letter = (time, band) ascending, not the joined whole-row string (that would be band-major order). The recipe is defined only by this function, shared by surface building and live recomputation (the same data-fetch pipeline); after changing the recipe, library.json\'s registered values need re-imprinting.'
     def _tok(v):
         if v is None:
             return ""
@@ -71,10 +60,10 @@ def rows_sha256(rows) -> str:
     def _line(row):
         return "|".join(_tok(v) for v in row)
 
-    # 2026-11-06 修复（F-52 配方补正）：排序键在 (time, band) 上补整行 token 做决胜键。
-    # 原配方对同 (time, band) 的并列行保持输入序——输入序取决于物理行序，任何批量
-    # UPDATE（如光变行 gext_corr 迁移）重排元组即引发哈希漂移（误报 rows-drifted）。
-    # 主排序语义仍是 (time, band) 升序，仅决胜规则补全；登记值需随之重烙印（API-7 重建）。
+    # The 2026-11-06 fix (F-52's recipe corrected): the sort key adds a whole-row token on (time, band) as the tiebreaker.
+    # The original recipe kept input order for rows tied on (time, band) — input order depends on physical row order, and any batch
+    # UPDATE (e.g. the light-curve rows' gext_corr migration) reordering tuples would trigger hash drift (false rows-drifted reports).
+    # The main sort semantics remain (time, band) ascending, with only the tiebreaker completed; registered values need re-imprinting (rebuilt by API-7).
     ordered = sorted(rows, key=lambda row: (*_sort_key(row), _line(row)))
     h = hashlib.sha256()
     for row in ordered:
@@ -121,21 +110,11 @@ def engine_inputs_axis(root: str | Path | None = None) -> dict:
 
 def catalog_rows_axis(root: str | Path | None = None,
                       rows_provider=None) -> dict:
-    """Compare each recorded rows_sha256 against the live catalogue.
-
-    `rows_provider(template_id, entry) -> rows | None` is supplied by the route
-    layer (short session, closed before returning -- ST-1/ST-8); with no
-    provider the axis reports `deferred`, never silently "ok" (F-52/P0 语义).
-    Live verdicts: `ok` (wizard-built: CSV was frozen from these very rows),
-    `probe-inconclusive` (catalog-derived drift probe: DB matches the stamp,
-    but the shipped CSV predates the recipe, so F-19 says "与本库同源，差异
-    待核", never "一致"), `drifted` (CA-11: live rows no longer hash equal),
-    `unverifiable` (provider could not produce rows).
-    """
+    'Compare each recorded rows_sha256 against the live catalogue. `rows_provider(template_id, entry) -> rows | None` is supplied by the route layer (a short session, closed before returning -- ST-1/ST-8); with no provider the axis reports `deferred`, never silently "ok" (F-52/P0 semantics). Live verdicts: `ok` (wizard-built: the CSV was frozen from these very rows), `probe-inconclusive` (catalog-derived drift probe: the DB matches the stamp, but the shipped CSV predates the recipe, so F-19 says "same source as this catalog, differences pending check", never "consistent"), `drifted` (CA-11: live rows no longer hash equal), `unverifiable` (the provider could not produce rows).'
     lib = paths.read_library(root)
     if lib is None:
         return {"ok": None, "error": "no-library-json",
-                "note": "library.json 尚未初始化"}
+                "note": 'library.json is not initialized yet'}
     per: dict = {}
     for tid, entry in sorted((lib.get("templates") or {}).items()):
         recorded = entry.get("rows_sha256")
@@ -159,8 +138,8 @@ def catalog_rows_axis(root: str | Path | None = None,
         per[tid] = {"status": status, "rows_sha256": recorded,
                     "drift_probe": probe}
         if probe and status in ("probe-inconclusive", "drifted"):
-            per[tid]["note"] = ("与本库同源，差异待核" if status != "drifted"
-                                else "库内行相对建面/登记时已漂移（CA-11）")
+            per[tid]["note"] = ('Same origin as this library, differences to be verified' if status != "drifted"
+                                else 'The library rows have drifted relative to the surface build/registration time (CA-11)')
     ok = all(v["status"] not in ("drifted",) for v in per.values())
     return {"ok": ok, "templates": per}
 
@@ -199,15 +178,13 @@ def vendor_axis(root: str | Path | None = None,
     out = {
         "ok": ok,
         "recorded_source_sha256": recorded,
-        "current_sha256": current,  # None = 现文件缺失
+        "current_sha256": current,  # None = the current file is missing
     }
     if not ok and recorded is not None:
         out["code"] = "CA-01"
-        # TXT-10 的要点：引擎按快照算，处置在引擎侧，本功能无权改引擎数据。
+        # TXT-10's key point: the engine computes on the snapshot and dispositions happen engine-side; this feature has no authority over engine data.
         out["message"] = (
-            "引擎的通带快照取自本库的 filters.json（记录 sha 与现文件不一致）。"
-            "K 改正按引擎快照计算，可能与当前滤光片页数据不符；需在引擎侧重跑"
-            " vendor 脚本，本功能无权改引擎数据。")
+            "The engine's passband snapshot is taken from this library's filters.json (its recorded sha does not match the current file). The K-correction is computed from the engine snapshot and may not match the current filter page data; the vendor script must be rerun on the engine side, and this feature has no authority to modify engine data.")
     return out
 
 

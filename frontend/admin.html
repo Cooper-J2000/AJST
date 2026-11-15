@@ -5,12 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script>
 (function () {
+  var language = null;
+  try { language = localStorage.getItem('ajst-language'); } catch (e) {}
+  document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
   var t = null;
   try { t = localStorage.getItem('ajst-theme'); } catch (e) {}
   if (t !== 'light' && t !== 'dark') {
     t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
   }
   document.documentElement.setAttribute('data-bs-theme', t);
+  var p = null;
+  try { p = localStorage.getItem('ajst-bg-palette'); } catch (e) {}
+  if (!/^(pink|peach|yellow|mint|teal|blue|purple)$/.test(p || '')) p = 'blue';
+  document.documentElement.setAttribute('data-bg-palette', p);
 })();
 </script>
 <title>管理后台 — AJST 暂现源光变目录</title>
@@ -25,6 +32,9 @@
       <a class="navbar-brand fw-bold" href="./"><i class="bi bi-stars"></i> AJST 暂现源目录</a>
       <span class="navbar-text"><i class="bi bi-person-gear"></i> 管理员维护后台</span>
       <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-sm btn-outline-secondary" id="themeToggle" title="界面配色（背景主题）">
+          <i class="bi bi-palette2"></i>
+        </button>
         <a class="btn btn-sm btn-outline-secondary" href="./"><i class="bi bi-house"></i> 返回主页</a>
         <button class="btn btn-sm btn-outline-secondary" id="logoutBtn" style="display:none" onclick="doLogout()"><i class="bi bi-unlock"></i> 退出</button>
       </div>
@@ -103,8 +113,12 @@
 
 <script src="vendor/bootstrap.bundle.min.js"></script>
 <script type="module">
+import './js/i18n/index.js';
+import { initThemePanel } from './js/theme.js';
 import { api, getTags, createTag, updateTag, deleteTag } from './js/api.js';
 import { esc } from './js/utils.js';
+
+initThemePanel(document.getElementById('themeToggle'));
 
 // 内联 onclick 依赖的全局入口（module 作用域不产全局，显式挂 window）
 window.doLogin = doLogin;
@@ -276,7 +290,7 @@ async function saveTagRow(id, tr) {
     toast(`已更新标签 ${name}`);
     loadTags();
   } catch (e) {
-    // (name, kind) 冲突等错误（409）由后端返回中文 message，原样提示
+    // The translation layer localizes server messages such as (name, kind) conflicts.
     toast(e.message, false);
   }
 }

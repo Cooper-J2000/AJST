@@ -1,12 +1,4 @@
-"""
-光变曲线 CRUD
-GET    /api/lightcurves?transient_id=X    — 列表（支持筛选）
-POST   /api/lightcurves/fit_model         — 光变时变函数拟合（需登录）
-POST   /api/lightcurves                    — 批量添加
-PUT    /api/lightcurves/<id>               — 更新单条
-DELETE /api/lightcurves/<id>               — 删除单条
-DELETE /api/lightcurves?transient_id=X     — 删除某源所有光变
-"""
+"Light-curve CRUD. GET /api/lightcurves?transient_id=X — list (filterable). POST /api/lightcurves/fit_model — light-curve temporal-model fitting (login required). POST /api/lightcurves — batch add. PUT /api/lightcurves/<id> — update one. DELETE /api/lightcurves/<id> — delete one. DELETE /api/lightcurves?transient_id=X — delete all of a source's light curves"
 from flask import Blueprint, request, jsonify, session
 from app import get_session, require_auth, require_admin, current_username
 from models import Lightcurve, Transient, t0_to_mjd
@@ -14,14 +6,13 @@ import extinction
 
 lightcurves_bp = Blueprint('lightcurves', __name__)
 
-# 支持排序的列（白名单）
+# Sortable columns (a whitelist)
 LC_SORTABLE = {'id', 'time', 'mjd', 'time_err', 'band', 'flux_density', 'flux_density_err',
                'telescope', 'instrument', 'created_at', 'updated_at'}
 
 
 def _t0_mjd_of(sess, tid, cache):
-    """源的 T0 → MJD（None 表示无 T0）。cache 为调用方提供的请求级字典
-    （批量写入时避免逐行查询；不能跨请求缓存，T0 可能被改）。"""
+    "The source's T0 → MJD (None means no T0). cache is a request-level dict provided by the caller (avoids per-row queries in batch writes; must not be cached across requests, T0 may change)."
     if tid not in cache:
         t = sess.query(Transient).filter(Transient.id == tid).first()
         cache[tid] = t0_to_mjd(t.t0) if t else None
@@ -29,11 +20,7 @@ def _t0_mjd_of(sess, tid, cache):
 
 
 def _sync_time_mjd(t0_mjd, lc, body, creating=False):
-    """time（相对 T0 秒数，缓存列）与 mjd（权威时间）的写入联动：
-    - 显式给了 mjd：记录之；源有 T0 时用 mjd 重算 time，无 T0 时 time 保持原值/留空
-      （允许只给 mjd 入库，time 留 NULL——这类点仅在自定义基准下可画）。
-    - 只给了 time：源有 T0 时用 time 重算 mjd；无 T0 则 mjd 置 None。
-    两者都没给（仅新建时）：报错。"""
+    'Write linkage between time (seconds relative to T0, cached column) and mjd (authoritative time): - mjd given explicitly: record it; if the source has T0, recompute time from mjd, otherwise time keeps its original value/stays empty (allowing mjd-only ingestion with time left NULL — such points can only be plotted under a custom reference epoch). - only time given: if the source has T0, recompute mjd from time; otherwise set mjd to None. - neither given (new rows only): error.'
     if 'mjd' in body:
         v = body.get('mjd')
         lc.mjd = None if v in (None, '') else float(v)
@@ -42,22 +29,15 @@ def _sync_time_mjd(t0_mjd, lc, body, creating=False):
     elif 'time' in body and lc.time is not None:
         lc.mjd = (t0_mjd + lc.time / 86400.0) if t0_mjd is not None else None
     if creating and lc.time is None and lc.mjd is None:
-        raise ValueError('time 与 mjd 至少提供其一（time 为相对 T0 秒数；源无 T0 时可只给 mjd，time 留空）')
+        raise ValueError('At least one of time and mjd must be provided (time is seconds relative to T0; if the source has no T0, mjd alone may be given with time left empty)')
 
 
-# 各经验模型的自由参数数（最少点数 = 参数数；N == 参数数时为退化拟合：只给参数、不给误差）
+# Each empirical model's free-parameter count (minimum points = parameter count; N == parameter count is a degenerate fit: parameters only, no errors)
 LC_FIT_NPAR = {'pl': 2, 'bpl': 4, 'sbpl': 5, 'fred': 4}
 
 
 def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
-    """光变时变函数拟合核心（纯函数，不依赖 Flask，可独立测试）。
-
-    输入 t/f/sig 为等长一维数组（t>0, f>0, sig>0），req_bounds 可带 {'tb': [lo, hi]}。
-    多起点 least_squares 取 cost 最小者；非退化（N > 参数数）时再用 emcee MCMC
-    估计后验（param_errors 取样本 16/84 分位半宽、param_cov 取样本协方差、
-    samples 为稀释到 ~200 个的输出参数基后验样本）；emcee 不可用/失败时回退
-    Jacobian SVD 协方差并在 sampler 中注明 fallback。失败返回含 'error' 键的 dict。
-    """
+    "Light-curve temporal-model fitting core (pure function, no Flask dependency, testable standalone). Inputs t/f/sig are equal-length 1-D arrays (t>0, f>0, sig>0); req_bounds may carry {'tb': [lo, hi]}. Multi-start least_squares picks the minimum cost; when non-degenerate (N > parameter count), emcee MCMC further estimates the posterior (param_errors from the sample 16/84 quantile half-widths, param_cov from the sample covariance, samples the output-parameter posterior thinned to ~200); when emcee is unavailable/fails, fall back to the Jacobian SVD covariance, noted as fallback in sampler. Failure returns a dict with an 'error' key."
     import numpy as np
     from scipy.optimize import least_squares
 
@@ -70,7 +50,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
     if len(t) < npar:
         return {'error': 'insufficient'}
 
-    # 拐点 tb 的预设范围（可选），与数据范围取交集
+    # The breakpoint tb's preset range (optional), intersected with the data range
     tb_lo, tb_hi = float(t.min()), float(t.max())
     if model in ('bpl', 'sbpl') and isinstance(req_bounds, dict):
         tb_rng = req_bounds.get('tb')
@@ -82,12 +62,12 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
             except (TypeError, ValueError):
                 pass
 
-    # 以拐点/参考时刻为锚的再参数化（避免 A=F(t=1s) 与 tb 的巨大动态范围导致病态）：
-    #   pl : F = Fref * (t/tref)^(-alpha)          —— Fref 为 tref 处流量
-    #   bpl: F = Fb * (t/tb)^(-a1) (t<=tb)；Fb * (t/tb)^(-a2) (t>tb) —— Fb 为拐点流量
-    #   sbpl: F = Fb * [(t/tb)^(n*a1) + (t/tb)^(n*a2)]^(-1/n)，对数空间求和保证数值稳定
-    # 与返回给前端的 A·t^(-a) 形式数学等价，最后换算回 A 即可
-    tref = float(np.sqrt(t.min() * t.max()))  # 几何中点
+    # Reparameterization anchored at the breakpoint/reference epoch (avoiding the ill-conditioning from A=F(t=1s)'s and tb's huge dynamic ranges):
+    # pl : F = Fref * (t/tref)^(-alpha) — Fref is the flux at tref
+    # bpl: F = Fb * (t/tb)^(-a1) (t<=tb); Fb * (t/tb)^(-a2) (t>tb) — Fb is the breakpoint flux
+    # sbpl: F = Fb * [(t/tb)^(n*a1) + (t/tb)^(n*a2)]^(-1/n), with the log-space sum for numerical stability
+    # Mathematically equivalent to the A·t^(-a) form returned to the frontend; convert back to A at the end
+    tref = float(np.sqrt(t.min() * t.max()))  # The geometric midpoint
 
     def pl_flux_r(p, x):
         Fref, alpha = p
@@ -104,11 +84,11 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
     def sbpl_flux_r(p, x):
         Fb, a1, a2, tb, n = p
         lnx = np.log(x / tb)
-        # log( e^(n*a1*lnx) + e^(n*a2*lnx) ) = logaddexp，避免幂运算上溢
+        # log( e^(n*a1*lnx) + e^(n*a2*lnx) ) = logaddexp, avoiding power-operation overflow
         return Fb * np.exp(-np.logaddexp(n * a1 * lnx, n * a2 * lnx) / n)
 
-    # fred：μ=(τ1/τ2)^(1/2) 时 exp(2μ) 归一化使 A 即峰值强度（Norris 2005 eq.1），
-    # 指数合并为一项求值；定义域 u=x+μ-x1>0，域外取 0
+    # fred: with μ=(τ1/τ2)^(1/2), the exp(2μ) normalization makes A the peak intensity (Norris 2005 eq.1),
+    # with the exponents merged into one term for evaluation; the domain is u=x+μ-x1>0, taking 0 outside
     def fred_flux_r(p, x):
         A, t1, t2, x1 = p
         mu = np.sqrt(t1 / t2)
@@ -123,12 +103,12 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
     def resid(p):
         with np.errstate(over='ignore', invalid='ignore'):
             r = (flux_func(p, t) - f) / sig
-        # 探索过程中产生的 inf/nan 残差替换为大有限值并钳幅，避免求解器卡死/协方差溢出
+        # inf/nan residuals arising during exploration are replaced with large finite values and clamped, avoiding solver stalls/covariance overflow
         return np.clip(np.where(np.isfinite(r), r, 1e60), -1e60, 1e60)
 
     def to_output(p):
-        # 内部再参数化 → 前端约定的输出参数基：F = A * t^(-alpha)；
-        # bpl/sbpl 为 A = Fb * tb^a1；fred 无需换算
+        # Internal reparameterization → the frontend-agreed output-parameter basis: F = A * t^(-alpha);
+        # bpl/sbpl give A = Fb * tb^a1; fred needs no conversion
         if model == 'pl':
             Fref, alpha = p
             return [Fref * tref ** alpha, alpha]
@@ -153,7 +133,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
         keys = ('A', 'alpha')
     elif model in ('bpl', 'sbpl'):
         ipeak = int(np.argmax(f))
-        # 多起点：tb0 取峰值时刻与数据对数时间的 25/50/75% 分位（近重复者去重）
+        # Multi-start: tb0 takes the peak epoch and the data's log-time 25/50/75% quantiles (near-duplicates deduplicated)
         cand = [float(t[ipeak])] + [float(v) for v in np.exp(np.quantile(lnt_sorted, [0.25, 0.5, 0.75]))]
         tb0s = []
         for tb0 in cand:
@@ -175,8 +155,8 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
                       [np.inf, 30.0, 30.0, tb_hi, 100.0])
             keys = ('A', 'alpha1', 'alpha2', 'tb', 'n')
     else:
-        # fred 多起点：A≈最大流量（A 即峰值强度），x1 使峰值落在流量最大点；
-        # τ1/τ2 除峰前/峰后跨度启发外，再取对称/上升快/上升慢几种比例组合
+        # fred multi-start: A≈the maximum flux (A is the peak intensity), x1 putting the peak at the largest-flux point;
+        # beyond the pre-peak/post-peak span heuristics, τ1/τ2 also take symmetric/fast-rise/slow-rise ratio combinations
         span = max(float(t.max() - t.min()), 1e-6)
         tau_hi = max(100.0 * span, 10.0)
         ipeak = int(np.argmax(f))
@@ -189,7 +169,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
         for tau1_0, tau2_0 in pairs:
             tau1_0 = min(max(tau1_0, 1e-6), tau_hi)
             tau2_0 = min(max(tau2_0, 1e-6), tau_hi)
-            # 峰值位于 x = x1 + (τ1τ2)^(1/2) - (τ1/τ2)^(1/2)，反推 x1 使峰值=t_peak
+            # The peak sits at x = x1 + (τ1τ2)^(1/2) − (τ1/τ2)^(1/2); solve x1 backwards so the peak = t_peak
             x1_0 = tpeak - (float(np.sqrt(tau1_0 * tau2_0)) - float(np.sqrt(tau1_0 / tau2_0)))
             starts.append([float(f[ipeak]), tau1_0, tau2_0, x1_0])
         bounds = ([1e-300, 1e-6, 1e-6, float(t.min()) - 10.0 * span],
@@ -214,14 +194,14 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
     conv = to_output(best.x)
     params = dict(zip(keys, (float(v) for v in conv)))
 
-    # 退化拟合（N == 参数数）：只做 least_squares，无法估计误差
+    # Degenerate fit (N == parameter count): least_squares only; errors cannot be estimated
     if len(t) == npar:
         return {'params': params, 'param_errors': None, 'param_cov': None,
                 'samples': None, 'sampler': None, 'degenerate': True,
-                'note': '点数仅够确定参数，无法估计误差', 'N': int(len(t))}
+                'note': 'Only enough points to determine the parameters; uncertainties cannot be estimated', 'N': int(len(t))}
 
-    # Jacobian 近似协方差（emcee 不可用/失败时的回退路径）：cov = (J^T J)^-1 * chi2/dof，
-    # 再经链式法则变换到输出参数基
+    # The Jacobian-approximate covariance (the fallback when emcee is unavailable/fails): cov = (J^T J)^-1 * chi2/dof,
+    # then transformed to the output-parameter basis via the chain rule
     def svd_cov():
         J = np.atleast_2d(best.jac)
         _, svals, VT = np.linalg.svd(J, full_matrices=False)
@@ -233,7 +213,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
         cov = np.dot(VT.T / svals ** 2, VT)
         dof = max(1, len(best.fun) - len(best.x))
         cov = cov * (2.0 * best.cost / dof)
-        # 内部参数 → 输出参数 的变换 Jacobian G：cov_out = G·cov·Gᵀ
+        # The Jacobian G of the internal-parameter → output-parameter transform: cov_out = G·cov·Gᵀ
         if model == 'pl':
             A_out = conv[0]
             alpha = best.x[1]
@@ -255,7 +235,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
                           [0.0, 0.0, 0.0, 1.0, 0.0],
                           [0.0, 0.0, 0.0, 0.0, 1.0]])
         else:
-            G = np.eye(4)  # fred：无再参数化
+            G = np.eye(4)  # fred: no reparameterization
         cov_out = G @ cov @ G.T
         errs_out = cov_dict = None
         if np.isfinite(cov_out).all():
@@ -265,7 +245,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
             errs_out = dict(zip(keys, (float(v) for v in errs)))
         return errs_out, cov_dict
 
-    # MCMC 第二阶段：log-prior = bounds 内均匀，log-likelihood = -χ²/2（复用 resid 防护）
+    # The MCMC second stage: log-prior = uniform within bounds, log-likelihood = -χ²/2 (reusing the resid guard)
     errors = param_cov = samples = sampler_info = None
     try:
         import emcee
@@ -282,12 +262,12 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
 
         ndim = len(best.x)
         nwalkers, nburn, nsteps = 16, 400, 600
-        # 以最优解为中心的小高斯球初始化（尺度取 |参数|×1e-3 与有限边界宽度×1e-6 的较大者）
+        # Initialization from a small Gaussian ball around the optimum (the scale the larger of |parameter|×1e-3 and the finite bound width ×1e-6)
         width = np.where(np.isfinite(bhi - blo), bhi - blo, np.abs(best.x) + 1.0)
         step = np.maximum(np.abs(best.x) * 1e-3, width * 1e-6)
         p0 = np.clip(best.x + step * rng.standard_normal((nwalkers, ndim)), blo, bhi)
         sampler = emcee.EnsembleSampler(nwalkers, ndim, log_prob)
-        sampler.random_state = np.random.RandomState(20260918)  # 固定种子保证可复现
+        sampler.random_state = np.random.RandomState(20260918)  # A fixed seed for reproducibility
         sampler.run_mcmc(p0, nburn + nsteps, progress=False)
         chain = sampler.get_chain(discard=nburn, flat=True)
         out_chain = np.array([to_output(row) for row in chain])
@@ -318,28 +298,7 @@ def fit_lightcurve_model(model, t, f, sig, req_bounds=None):
 @lightcurves_bp.route('/fit_model', methods=['POST'])
 @require_auth
 def fit_model():
-    """光变曲线时变函数拟合（多起点加权最小二乘 + emcee MCMC 后验，线性 mJy 空间）
-
-    请求体: {"model": "pl"|"bpl"|"sbpl"|"fred", "points": [{"t":.., "f":.., "ferr":..|null}, ...],
-             "bounds": {"tb": [lo, hi]}  — 可选，bpl/sbpl 拐点预设范围（秒，与数据范围取交集）}
-      pl : F(t) = A * t^(-alpha)                                          （≥2 点）
-      bpl: F(t) = A * t^(-alpha1)                (t <= tb)
-                  A * tb^(alpha2-alpha1) * t^(-alpha2)  (t > tb)，tb 处连续 （≥4 点）
-      sbpl: F(t) = Fb * [ (t/tb)^(n*alpha1) + (t/tb)^(n*alpha2) ]^(-1/n)
-                  平滑断裂幂律，n>0 为平滑因子（越大越尖锐；n→∞ 退化为 bpl），
-                  A = Fb * tb^alpha1 与 bpl 归一化约定一致                  （≥5 点）
-      fred: F(x) = A * exp(2μ) * exp(-τ1/(x+μ-x1) - (x+μ-x1)/τ2)，μ=(τ1/τ2)^(1/2)
-                  Norris et al. 2005 脉冲形（A 即峰值强度，峰值位于 x = x1+(τ1τ2)^(1/2)-μ）；
-                  定义域 x+μ-x1>0，域外取 0；τ1/τ2 为上升/下降时标，x1 为起始时间（秒）（≥4 点）
-    返回: {"params": {...}, "param_errors": {...}|null,
-           "param_cov": {"keys": [...], "matrix": [[...]]}|null,
-           "samples": [{...}, ...]|null, "sampler": {...}|null,
-           "degenerate": bool, "note": str（仅退化时）, "N": n}
-      param_errors 为 MCMC 后验 16/84 分位半宽；param_cov 为后验样本协方差
-      （输出参数基，键序见 keys），供前端传播置信带；samples 为稀释到 ~200 个的
-      输出参数基后验样本；N == 参数数（退化）时误差/协方差/样本均为 null 并附中文 note；
-      emcee 不可用/失败时回退 Jacobian SVD 协方差，sampler 中注明 fallback
-    """
+    'Light-curve temporal-model fitting (multi-start weighted least squares + an emcee MCMC posterior, in linear mJy space). Request body: {"model": "pl"|"bpl"|"sbpl"|"fred", "points": [{"t":.., "f":.., "ferr":..|null}, ...], "bounds": {"tb": [lo, hi]} — optional, the bpl/sbpl breakpoint preset range (seconds, intersected with the data range)}. pl : F(t) = A * t^(-alpha) (≥2 points). bpl: F(t) = A * t^(-alpha1) (t <= tb), A * tb^(alpha2-alpha1) * t^(-alpha2) (t > tb), continuous at tb (≥4 points). sbpl: F(t) = Fb * [ (t/tb)^(n*alpha1) + (t/tb)^(n*alpha2) ]^(-1/n), a smoothly broken power law with n>0 the smoothness factor (larger = sharper; n→∞ degenerates to bpl), with A = Fb * tb^alpha1 matching bpl\'s normalization convention (≥5 points). fred: F(x) = A * exp(2μ) * exp(-τ1/(x+μ-x1) - (x+μ-x1)/τ2), μ=(τ1/τ2)^(1/2), the Norris et al. 2005 pulse shape (A is the peak intensity; the peak sits at x = x1+(τ1τ2)^(1/2)-μ); the domain is x+μ-x1>0, taking 0 outside; τ1/τ2 are the rise/decay timescales and x1 the start time (seconds) (≥4 points). Returns: {"params": {...}, "param_errors": {...}|null, "param_cov": {"keys": [...], "matrix": [[...]]}|null, "samples": [{...}, ...]|null, "sampler": {...}|null, "degenerate": bool, "note": str (degenerate cases only), "N": n}. param_errors are the MCMC posterior\'s 16/84-quantile half-widths; param_cov is the posterior samples\' covariance (on the output-parameter basis, key order per keys), for the frontend to propagate the credible band; samples are the output-parameter-basis posterior samples thinned to ~200; when N == the parameter count (degenerate), errors/covariance/samples are all null with a Chinese note attached; when emcee is unavailable/fails, fall back to the Jacobian SVD covariance, noted as fallback in sampler.'
     import numpy as np
 
     body = request.get_json(force=True) or {}
@@ -360,7 +319,7 @@ def fit_model():
             fe = None
         t.append(ti)
         f.append(fi)
-        # 有 ferr 的点按 1/ferr 加权，无 ferr 的点 sigma=1（不加权）
+        # Points with ferr weighted by 1/ferr; points without ferr use sigma=1 (unweighted)
         sig.append(fe if (fe is not None and np.isfinite(fe) and fe > 0) else 1.0)
 
     result = fit_lightcurve_model(model=body.get('model'), t=t, f=f, sig=sig,
@@ -384,14 +343,14 @@ def list_lightcurves():
         telescope = request.args.get('telescope')
         if telescope:
             q = q.filter(Lightcurve.telescope.ilike(f'%{telescope}%'))
-        # 排序（白名单列，防止 getattr 取到关系等非列属性导致 500）
+        # Sorting (whitelisted columns, preventing getattr from picking up relations and other non-column attributes causing 500s)
         sort = request.args.get('sort', 'time')
         if sort not in LC_SORTABLE:
             sort = 'time'
         order = request.args.get('order', 'asc')
         col = getattr(Lightcurve, sort)
         q = q.order_by(col.desc() if order == 'desc' else col)
-        # 分页（非法值回退默认；per_page 上限与 transients 列表一致）
+        # Pagination (invalid values fall back to defaults; the per_page cap matches the transients list)
         try:
             page = max(1, int(request.args.get('page', 1)))
             per_page = min(10000, max(1, int(request.args.get('per_page', 500))))
@@ -412,7 +371,7 @@ def list_lightcurves():
 @lightcurves_bp.route('/batch', methods=['POST'])
 @require_auth
 def batch_create():
-    """批量添加光变数据；source 自动记录为当前登录账户"""
+    'Batch-add light-curve data; source auto-recorded as the currently logged-in account'
     body = request.get_json(force=True)
     if not isinstance(body, list):
         body = [body]
@@ -425,10 +384,10 @@ def batch_create():
                 return {'error': 'transient_id is required for each item'}, 400
             lc = Lightcurve(transient_id=item['transient_id'])
             _apply_lc_fields(lc, item)
-            # time/mjd 联动（MJD 为权威时间；time 由 T0 重算或触发 mjd 重算）
+            # The time/mjd linkage (MJD is the authoritative time; time is recomputed from T0 or triggers an mjd recompute)
             _sync_time_mjd(_t0_mjd_of(sess, item['transient_id'], t0_cache),
                            lc, item, creating=True)
-            lc.source = current_username()  # 网页录入：自动记录提交账户
+            lc.source = current_username()  # Web entry: the submitting account is auto-recorded
             sess.add(lc)
             records.append(lc)
         sess.commit()
@@ -449,22 +408,22 @@ def update_lightcurve(lc_id):
         lc = sess.query(Lightcurve).filter(Lightcurve.id == lc_id).first()
         if not lc:
             return {'error': 'Not found'}, 404
-        # 权限：管理员可改任意记录；普通用户可改自己录入的记录（source = 本账户），
-        # 对他人录入的记录仅可切换 discard（扣点）
+        # Permissions: admins can edit any record; regular users only records they entered (source = this account),
+        # and for other users' records can only toggle discard (a point deduction)
         if session.get('role') != 'admin':
             own = lc.source is not None and lc.source == current_username()
             if not own and set(body.keys()) - {'discard'}:
-                return {'error': '普通用户仅可修改自己录入的记录；他人记录仅可切换 discard（扣点）'}, 403
+                return {'error': "Regular users can only modify records they entered themselves; other users' records can only be switched to discard (point deduction)"}, 403
         _apply_lc_fields(lc, body)
-        # 行内把 Gext_corr 置 y = 声明「录入权威值已改正」：本库此后不再计算该行
-        # 改正；若该行此前已有引擎改正产物，一并清掉，避免 y+派生值并存
+        # Setting Gext_corr to y inline = declaring "the ingested authoritative value is already corrected": this catalog stops computing
+        # that row's correction; if the row already has engine correction products, clear them too, avoiding y coexisting with derived values
         if lc.gext_corr and (lc.mag_gextcor is not None
                              or lc.flux_density_gextcor is not None):
             extinction.clear_point(lc)
-        # time/mjd 联动（MJD 为权威时间；改 mjd 重算 time 缓存，改 time 重算 mjd）
+        # The time/mjd linkage (MJD is the authoritative time; changing mjd recomputes the time cache, changing time recomputes mjd)
         _sync_time_mjd(_t0_mjd_of(sess, lc.transient_id, {}), lc, body)
-        # 引擎改正过（n 行有派生产物）的数据点随变动自动重算（条件不满足则清产物）；
-        # y 行与从未算过的 n 行不触碰
+        # Data points the engine corrected (n rows with derived products) recompute automatically on change (products cleared when conditions no longer hold);
+        # y rows and never-computed n rows are untouched
         extinction.recompute_point(sess, lc)
         sess.commit()
         return jsonify(lc.to_dict())
@@ -496,7 +455,7 @@ def delete_lightcurve(lc_id):
 @lightcurves_bp.route('', methods=['DELETE'])
 @require_admin
 def delete_by_transient():
-    """通过 transient_id 删除所有光变数据"""
+    'Delete all light-curve data via transient_id'
     tid = request.args.get('transient_id')
     if not tid:
         return {'error': 'transient_id required'}, 400
@@ -512,7 +471,7 @@ def delete_by_transient():
         sess.close()
 
 
-# 必填字段（数据库 NOT NULL）不允许清空；其余字段传 null/空字符串即清空
+# Required fields (database NOT NULL) cannot be cleared; other fields clear on null/empty string
 LC_REQUIRED_FLOATS = ('time', 'flux_density')
 LC_NULLABLE_FLOATS = ('mjd', 'time_err', 'flux_density_err', 'gext_Alambda',
                       'mag_gextcor', 'mag_gextcor_err',
@@ -523,7 +482,7 @@ LC_NULLABLE_STRS = ('time_unit', 'mag_system', 'flux_density_gextcor_unit',
 
 
 def _apply_lc_fields(lc, body):
-    """约定：传 null 或空字符串 = 清空（仅限可空字段）；不传 = 保持不变。"""
+    'Convention: passing null or an empty string = clear (nullable fields only); omitting = keep unchanged.'
     for field in LC_REQUIRED_FLOATS + LC_NULLABLE_FLOATS:
         if field in body:
             v = body[field]
@@ -543,7 +502,7 @@ def _apply_lc_fields(lc, body):
     for bool_field in ('gext_corr', 'upperlimit', 'discard', 'host_subtracted'):
         if bool_field in body:
             v = body[bool_field]
-            # host_subtracted 允许传 null 表示「未知」；其余布尔列传 null = 保持不变
+            # host_subtracted accepts null meaning "unknown"; other boolean columns with null = keep unchanged
             if v is None:
                 if bool_field == 'host_subtracted':
                     lc.host_subtracted = None

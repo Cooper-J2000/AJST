@@ -1,19 +1,4 @@
-"""暂现源 SED 分析接口（结构照抄 routes/hostfit.py）
-
-GET    /api/sed/epochs?transient_id=&min_bands=&dt_frac=  — 历元建议（公开，同步）
-POST   /api/sed/build                  — 同步构建 SED（公开）
-GET    /api/sed/models                 — 模型清单 + 参数 schema（公开）
-POST   /api/sed/jobs                   — 提交拟合任务（需登录）
-GET    /api/sed/jobs?transient_id=     — 任务列表（公开）
-GET    /api/sed/jobs/<id>              — 任务详情（公开，含 parameters）
-GET    /api/sed/jobs/<id>/files/<kind> — 产物文件（公开）
-POST   /api/sed/jobs/<id>/stop         — 中断任务（需登录，仅 pending/running）
-DELETE /api/sed/jobs/<id>              — 删除任务（仅管理员）
-POST   /api/sed/closure                — M3 闭包关系诊断（公开，同步；可选 q 注入指数）
-POST   /api/sed/closure_plot           — M3 α–β 诊断图 PNG（公开，同步；可选 q）
-GET    /api/sed/closure_relations      — M3 系数表 JSON（公开）
-POST   /api/sed/bolometric             — M5 伪玻尔兹曼光变（公开，同步）
-"""
+"The transient SED analysis endpoints (the structure copied from routes/hostfit.py). GET /api/sed/epochs?transient_id=&min_bands=&dt_frac= — epoch suggestions (public, synchronous). POST /api/sed/build — build an SED synchronously (public). GET /api/sed/models — the model list + parameter schema (public). POST /api/sed/jobs — submit a fitting job (login required). GET /api/sed/jobs?transient_id= — the job list (public). GET /api/sed/jobs/<id> — job details (public, with parameters). GET /api/sed/jobs/<id>/files/<kind> — product files (public). POST /api/sed/jobs/<id>/stop — interrupt a job (login required, only pending/running). DELETE /api/sed/jobs/<id> — delete a job (admins only). POST /api/sed/closure — M3 closure-relation diagnostics (public, synchronous; optional q injection index). POST /api/sed/closure_plot — the M3 α–β diagnostic plot PNG (public, synchronous; optional q). GET /api/sed/closure_relations — M3's coefficient table JSON (public). POST /api/sed/bolometric — M5's pseudo-Boltzmann light curve (public, synchronous)."
 import math
 import os
 
@@ -88,26 +73,26 @@ def _get_sed_job(sess, job_id):
     row = sess.get(FittingResult, job_id)
     if row is None or not (row.model_name or '').startswith(
             sed_models.MODEL_NAME_PREFIX):
-        abort(404, description='任务不存在')
+        abort(404, description='Job not found')
     return row
 
 
 @sedfit_bp.route('/epochs', methods=['GET'])
 def epochs():
-    """历元建议：按 (min_bands, dt_frac) 列出可用历元（§3-M1 辅助端点）"""
+    'Epoch suggestions: list available epochs by (min_bands, dt_frac) (§3-M1 auxiliary endpoint)'
     transient_id = request.args.get('transient_id')
     if not transient_id:
-        abort(400, description='缺少 transient_id')
+        abort(400, description='Missing transient_id')
     try:
         min_bands = int(request.args.get('min_bands', 3))
         dt_frac = float(request.args.get('dt_frac', 0.1))
         max_epochs = int(request.args.get('max_epochs', 20))
     except (TypeError, ValueError):
-        abort(400, description='min_bands/dt_frac/max_epochs 参数非法')
+        abort(400, description='Invalid min_bands/dt_frac/max_epochs parameters')
     sess = get_session()
     try:
         if sess.get(Transient, transient_id) is None:
-            abort(404, description=f'暂现源不存在: {transient_id}')
+            abort(404, description=f"Transient does not exist: {transient_id}")
         return jsonify({'transient_id': transient_id,
                         'epochs': sed_builder.suggest_epochs(
                             sess, transient_id, min_bands=min_bands,
@@ -118,22 +103,21 @@ def epochs():
 
 @sedfit_bp.route('/build', methods=['POST'])
 def build():
-    """M1 同步构建：body {transient_id, t_sel, dt?, mode?, bands?, use_gext?,
-    upperlimits?, k_correct?, z_override?}，返回 SED 表 + 元数据"""
+    'M1 synchronous build: body {transient_id, t_sel, dt?, mode?, bands?, use_gext?, upperlimits?, k_correct?, z_override?}, returns the SED table + metadata'
     payload = request.get_json(force=True, silent=True) or {}
     transient_id = payload.get('transient_id')
     if not transient_id:
-        abort(400, description='缺少 transient_id')
+        abort(400, description='Missing transient_id')
     try:
         t_sel = float(payload.get('t_sel'))
     except (TypeError, ValueError):
-        abort(400, description='t_sel 必填且为数值（天，相对 t0）')
+        abort(400, description='t_sel is required and must be a number (days, relative to t0)')
     if t_sel <= 0:
-        abort(400, description='t_sel 必须 > 0')
+        abort(400, description='t_sel must be > 0')
     sess = get_session()
     try:
         if sess.get(Transient, transient_id) is None:
-            abort(404, description=f'暂现源不存在: {transient_id}')
+            abort(404, description=f"Transient does not exist: {transient_id}")
         try:
             result = sed_builder.build_sed(
                 sess, transient_id, t_sel, dt=payload.get('dt'),
@@ -152,18 +136,18 @@ def build():
 
 @sedfit_bp.route('/models', methods=['GET'])
 def model_list():
-    """模型清单 + 参数 schema（供前端动态渲染表单）"""
+    'Model list + parameter schema (for the frontend to render forms dynamically)'
     return jsonify({
         'models': [sed_models.describe(k) for k in sed_models.MODELS],
         'series': {'key': sed_models.SERIES_KEY,
                    'model_name': sed_models.model_name_of(sed_models.SERIES_KEY),
-                   'label': '多历元单黑体批量（T/R/L(t) 时间序列）',
+                   'label': 'Multi-epoch single-blackbody batch (T/R/L(t) time series)',
                    'config_options': {
-                       'epochs': "t_days 列表或 'auto'",
-                       'n_epochs': 'auto 时对数均取历元数（默认 12）',
-                       'min_bands': 'auto 时历元最少波段数（默认 3）',
-                       'series_nsteps': '单历元 MCMC 步数（默认 2000）',
-                       'series_nburn': '单历元 burn-in（默认 800）',
+                       'epochs': "a list of t_days or 'auto'",
+                       'n_epochs': "when 'auto', the number of epochs taken at equal logarithmic spacing (default 12)",
+                       'min_bands': "when 'auto', the minimum number of bands per epoch (default 3)",
+                       'series_nsteps': 'number of MCMC steps per epoch (default 2000)',
+                       'series_nburn': 'burn-in per epoch (default 800)',
                    }},
         'laws': sed_laws.list_laws(),
         'defaults': {'nsteps': 5000, 'nburn': 2000, 'n_workers': 4,
@@ -172,62 +156,57 @@ def model_list():
     })
 
 
-# 采样参数上限（对齐 fitting/engines/vegas_unified.py 的 _NSTEPS_MAX/_NPOOL_MAX：
-# 单 worker 串行队列，无界 nsteps 会占死队列数天）
+# The sampling-parameter caps (aligned with fitting/engines/vegas_unified.py's _NSTEPS_MAX/_NPOOL_MAX:
+# a single-worker serial queue, and unbounded nsteps would occupy the queue for days)
 _NSTEPS_MAX = 200000
 _NWORKERS_MAX = 8
 
 
 def _pos_int(config, key):
-    """config[key]（若存在）必须为正整数，返回 int 或 None；非法 abort 400"""
+    'config[key] (if present) must be a positive integer; returns int or None; invalid → abort 400'
     v = config.get(key)
     if v is None:
         return None
     if isinstance(v, bool) or not isinstance(v, (int, float)) \
             or not math.isfinite(v) or int(v) != v or v < 1:
-        abort(400, description=f'{key} 必须为正整数，得到 {v!r}')
+        abort(400, description=f"{key} must be a positive integer, got {v!r}")
     return int(v)
 
 
 def _validate_sampler(config):
-    """采样参数边界校验：nsteps/series_nsteps ≤ _NSTEPS_MAX，n_workers ≤ 8，
-    nburn ≥100 且 < nsteps（series 短链放宽到 series_nburn ≥50）。"""
+    'Sampling-parameter bounds validation: nsteps/series_nsteps ≤ _NSTEPS_MAX, n_workers ≤ 8, nburn ≥100 and < nsteps (series short chains relax to series_nburn ≥50).'
     nsteps = _pos_int(config, 'nsteps')
     nburn = _pos_int(config, 'nburn')
     n_workers = _pos_int(config, 'n_workers')
     s_nsteps = _pos_int(config, 'series_nsteps')
     s_nburn = _pos_int(config, 'series_nburn')
     if nsteps is not None and nsteps > _NSTEPS_MAX:
-        abort(400, description=f'nsteps 超过上限 {_NSTEPS_MAX}'
-                               '（单 worker 串行队列，过大任务会占死队列）')
+        abort(400, description=f"nsteps exceeds the upper limit {_NSTEPS_MAX} (single-worker serial queue; oversized jobs would block the queue)")
     if s_nsteps is not None and s_nsteps > _NSTEPS_MAX:
-        abort(400, description=f'series_nsteps 超过上限 {_NSTEPS_MAX}'
-                               '（单 worker 串行队列，过大任务会占死队列）')
+        abort(400, description=f"series_nsteps exceeds the upper limit {_NSTEPS_MAX} (single-worker serial queue; oversized jobs would block the queue)")
     if n_workers is not None and n_workers > _NWORKERS_MAX:
-        abort(400, description=f'n_workers 超过上限 {_NWORKERS_MAX}')
+        abort(400, description=f"n_workers exceeds the upper limit {_NWORKERS_MAX}")
     eff_nsteps = nsteps if nsteps is not None else 5000
     if nburn is not None:
         if nburn < 100:
-            abort(400, description='nburn 须 ≥ 100（burn-in 过短样本不可信）')
+            abort(400, description='nburn must be ≥ 100 (samples are untrustworthy when burn-in is too short)')
         if nburn >= eff_nsteps:
-            abort(400, description=f'nburn（{nburn}）须小于 nsteps'
-                                   f'（{eff_nsteps}），否则 burn-in 后无样本')
+            abort(400, description=f"nburn ({nburn}) must be less than nsteps ({eff_nsteps}), otherwise no samples remain after burn-in")
     eff_s_nsteps = s_nsteps if s_nsteps is not None else 2000
     if s_nburn is not None:
         if s_nburn < 50:
-            abort(400, description='series_nburn 须 ≥ 50（series 短链下限放宽）')
+            abort(400, description='series_nburn must be ≥ 50 (lower limit relaxed for short series chains)')
         if s_nburn >= eff_s_nsteps:
-            abort(400, description=f'series_nburn（{s_nburn}）须小于 '
-                                   f'series_nsteps（{eff_s_nsteps}）')
+            abort(400, description=f"series_nburn ({s_nburn}) must be less than series_nsteps ({eff_s_nsteps})")
 
 
 def _validate_job(payload, sess):
-    """提交校验：源存在、模型已知、采样参数上限、历元 ≥3 有效波段、拒绝全上限历元"""
+    'Submission validation: source exists, model known, sampling parameter caps, epochs with ≥3 valid bands, all-upper-limit epochs refused'
     transient_id = payload.get('transient_id')
     if not transient_id:
-        abort(400, description='缺少 transient_id')
+        abort(400, description='Missing transient_id')
     if sess.get(Transient, transient_id) is None:
-        abort(404, description=f'暂现源不存在: {transient_id}')
+        abort(404, description=f"Transient does not exist: {transient_id}")
 
     config = payload.get('config')
     if not isinstance(config, dict):
@@ -236,19 +215,18 @@ def _validate_job(payload, sess):
 
     model_key = config.get('model', 'powerlaw_dust')
     if model_key != sed_models.SERIES_KEY and model_key not in sed_models.MODELS:
-        abort(400, description=f'未知模型: {model_key}（可用: '
-                               f'{sorted(sed_models.MODELS)} 或 {sed_models.SERIES_KEY}）')
+        abort(400, description=f"Unknown model: {model_key} (available: {sorted(sed_models.MODELS)} or {sed_models.SERIES_KEY})")
     law = (config.get('law') or 'smc').lower()
     if law not in {l['name'] for l in sed_laws.list_laws()}:
-        abort(400, description=f'未知消光律: {law}')
+        abort(400, description=f"Unknown extinction law: {law}")
 
     _validate_sampler(config)
-    # bands 显式空列表 = 用户未选任何波段，拒绝提交（区别于缺省 None=不限制）
+    # An explicitly empty bands list = the user selected no bands; refuse submission (distinct from the default None = unrestricted)
     if config.get('bands') is not None:
         if not isinstance(config['bands'], list):
-            abort(400, description='bands 必须为波段名列表')
+            abort(400, description='bands must be a list of band names')
         if not config['bands']:
-            abort(400, description='至少选择一个波段')
+            abort(400, description='Select at least one band')
 
     if model_key == sed_models.SERIES_KEY:
         epochs = config.get('epochs', 'auto')
@@ -256,17 +234,17 @@ def _validate_job(payload, sess):
             if (not isinstance(epochs, list) or not epochs
                     or any(not isinstance(e, (int, float)) or e <= 0
                            for e in epochs)):
-                abort(400, description="epochs 必须为正数 t_days 列表或 'auto'")
+                abort(400, description="epochs must be a list of positive t_days or 'auto'")
             config['epochs'] = [float(e) for e in epochs]
         return model_key, config
 
-    # 单历元：实际构建一次做数据校验（同步、毫秒级）
+    # Single epoch: actually build once for data validation (synchronous, millisecond-scale)
     try:
         t_sel = float(config.get('t_sel'))
     except (TypeError, ValueError):
-        abort(400, description='单历元任务 config.t_sel 必填且为数值（天）')
+        abort(400, description='for single-epoch jobs, config.t_sel is required and must be a number (days)')
     if t_sel <= 0:
-        abort(400, description='t_sel 必须 > 0')
+        abort(400, description='t_sel must be > 0')
     try:
         sed = sed_builder.build_sed(
             sess, transient_id, t_sel, dt=config.get('dt'),
@@ -278,19 +256,16 @@ def _validate_job(payload, sess):
         abort(400, description=str(e))
     det = [p for p in sed['points'] if not p['is_ul']]
     if not det:
-        abort(400, description='该历元全部为上限点，无法拟合')
+        abort(400, description='This epoch consists entirely of upper-limit points; cannot fit')
     if len({p['band'] for p in det}) < 3:
-        abort(400, description=f'有效探测波段不足 3 个（当前 '
-                               f'{len({p["band"] for p in det})} 个）')
-    # 自由度预检：探测点数必须多于自由参数数（黑体参数集随 z 有无变化，
-    # 用构建结果的实际 z 组装临时 config 计算）
+        abort(400, description=f"Fewer than 3 valid detection bands (currently {len({p['band'] for p in det})})")
+    # The degrees-of-freedom pre-check: detected points must outnumber free parameters (the blackbody parameter set changes with z's presence,
+    # so assemble a temporary config from the build result's actual z to compute it)
     cfg = dict(config)
     cfg['z'] = sed.get('z')
     n_free = len(sed_models.MODELS[model_key].param_defs(cfg))
     if len(det) < n_free + 1:
-        abort(400, description=f'探测点不足：{len(det)} 个点 vs {n_free} 个自由参数'
-                               '（自由度为 0，无法拟合）；请改用 GP 内插模式、'
-                               '扩大时段窗口或加波段')
+        abort(400, description=f"Not enough detection points: {len(det)} points vs {n_free} free parameters (zero degrees of freedom, cannot fit); please switch to GP interpolation mode, widen the time window, or add bands")
     return model_key, config
 
 
@@ -337,7 +312,7 @@ def job_detail(job_id):
 @sedfit_bp.route('/jobs/<int:job_id>/files/<kind>', methods=['GET'])
 def job_file(job_id, kind):
     if kind not in _FILE_KINDS:
-        abort(404, description=f'未知文件类型: {kind}')
+        abort(404, description=f"Unknown file type: {kind}")
     sess = get_session()
     try:
         row = _get_sed_job(sess, job_id)
@@ -346,14 +321,14 @@ def job_file(job_id, kind):
     finally:
         sess.close()
     if kind not in files:
-        # run.log 在任务开始即写入（含失败任务），未登记时按磁盘存在性兜底
+        # run.log is written when the job starts (including failed jobs); when unregistered, fall back to disk existence
         if not (kind == 'log' and os.path.exists(
                 os.path.join(sed_jobs.job_dir(transient_id, job_id), 'run.log'))):
-            abort(404, description='该产物不存在（任务未完成或生成失败）')
+            abort(404, description='This product does not exist (the job is not finished or generation failed)')
     rel, mimetype, as_attachment = _FILE_KINDS[kind]
     path = os.path.join(sed_jobs.job_dir(transient_id, job_id), rel)
     if not os.path.exists(path):
-        abort(404, description='文件已丢失')
+        abort(404, description='File is missing')
     return send_file(path, mimetype=mimetype,
                      as_attachment=as_attachment,
                      download_name=os.path.basename(rel))
@@ -362,15 +337,14 @@ def job_file(job_id, kind):
 @sedfit_bp.route('/jobs/<int:job_id>/stop', methods=['POST'])
 @require_auth
 def stop_job(job_id):
-    """中断进行中（pending/running）的 SED 任务：即时翻转状态为 interrupted，
-    采样协程式退出，不续算、产物文件保留"""
+    'Interrupt an in-progress (pending/running) SED job: the status flips to interrupted immediately, sampling exits coroutine-style, no further computation, product files kept'
     sess = get_session()
     try:
-        _get_sed_job(sess, job_id)   # 不存在/非 sed 任务 → 404
+        _get_sed_job(sess, job_id)   # Absent/not an SED job → 404
     finally:
         sess.close()
     if not sed_jobs.stop_job(job_id):
-        return jsonify({'error': '任务已结束，无法中断'}), 409
+        return jsonify({'error': 'The job has already finished and cannot be interrupted.'}), 409
     return jsonify({'status': 'ok', 'id': job_id})
 
 
@@ -379,52 +353,51 @@ def stop_job(job_id):
 def remove_job(job_id):
     ok, msg = sed_jobs.delete_job(job_id)
     if not ok:
-        code = 404 if msg == '任务不存在' else 400
+        code = 404 if msg == 'Job not found' else 400
         return jsonify({'error': msg}), code
     return jsonify({'status': 'ok', 'message': msg})
 
 
-# ─── M3: 闭包关系诊断（纯计算，同步公开） ───
+# M3: closure-relation diagnostics (pure computation, synchronous, public)
 
 def _parse_closure_payload():
-    """解析/校验 {alpha, alpha_err, beta, beta_err, q?}，非法即 abort 400。
-    q 为可选能量注入指数（L∝t^q，0≤q<1），缺省 None（注入条目不参与）。"""
+    'Parse/validate {alpha, alpha_err, beta, beta_err, q?}; invalid → abort 400. q is the optional energy-injection index (L∝t^q, 0≤q<1), default None (injection entries excluded).'
     payload = request.get_json(force=True, silent=True) or {}
     try:
         alpha = float(payload.get('alpha'))
         beta = float(payload.get('beta'))
     except (TypeError, ValueError):
-        abort(400, description='alpha 与 beta 必填且为数值')
+        abort(400, description='alpha and beta are required and must be numbers')
     try:
         alpha_err = float(payload.get('alpha_err', 0.0) or 0.0)
         beta_err = float(payload.get('beta_err', 0.0) or 0.0)
     except (TypeError, ValueError):
-        abort(400, description='alpha_err/beta_err 必须为数值')
+        abort(400, description='alpha_err/beta_err must be numbers')
     if not all(math.isfinite(v) for v in (alpha, beta, alpha_err, beta_err)):
-        abort(400, description='alpha/beta 及误差必须为有限数值')
+        abort(400, description='alpha/beta and their uncertainties must be finite numbers')
     if alpha_err < 0 or beta_err < 0:
-        abort(400, description='误差必须 ≥ 0')
+        abort(400, description='Uncertainties must be ≥ 0')
     q = payload.get('q')
     if q is not None:
         try:
             q = float(q)
         except (TypeError, ValueError):
-            abort(400, description='q（能量注入指数）必须为数值')
+            abort(400, description='q (energy injection index) must be a number')
         if not math.isfinite(q) or not 0.0 <= q < 1.0:
-            abort(400, description=f'q（能量注入指数）必须满足 0 ≤ q < 1，得到 {q}')
+            abort(400, description=f"q (energy injection index) must satisfy 0 ≤ q < 1, got {q}")
     return alpha, alpha_err, beta, beta_err, q
 
 
 @sedfit_bp.route('/closure', methods=['POST'])
 def closure_diagnose():
-    """M3 闭包关系诊断：body {alpha, alpha_err, beta, beta_err, q?} → 排名表"""
+    'M3 closure-relation diagnostics: body {alpha, alpha_err, beta, beta_err, q?} → ranking table'
     alpha, alpha_err, beta, beta_err, q = _parse_closure_payload()
     return jsonify(sed_closure.diagnose(alpha, alpha_err, beta, beta_err, q=q))
 
 
 @sedfit_bp.route('/closure_plot', methods=['POST'])
 def closure_plot():
-    """M3 α–β 诊断图：同 closure 的 body → PNG（image/png）"""
+    'M3 α–β diagnostic plot: same body as closure → PNG (image/png)'
     alpha, alpha_err, beta, beta_err, q = _parse_closure_payload()
     png = sed_closure.make_plot(alpha, alpha_err, beta, beta_err, q=q)
     return Response(png, mimetype='image/png')
@@ -432,38 +405,37 @@ def closure_plot():
 
 @sedfit_bp.route('/closure_relations', methods=['GET'])
 def closure_relations():
-    """M3 系数表 JSON（供前端审校展示）"""
+    "M3 coefficient table JSON (for the frontend's review display)"
     return jsonify(sed_closure.load_table())
 
 
-# ─── M5: 伪玻尔兹曼光变（同步公开，max_epochs 上限保护） ───
+# M5: the pseudo-Boltzmann light curve (synchronous, public, capped by max_epochs)
 
 @sedfit_bp.route('/bolometric', methods=['POST'])
 def bolometric():
-    """M5 伪玻尔兹曼光变：body {transient_id, epochs?, mode?, dt_frac?,
-    z_override?, bc_sample?, max_epochs?}。epochs 为 t_days 列表，缺省 auto。"""
+    'M5 pseudo-Boltzmann light curve: body {transient_id, epochs?, mode?, dt_frac?, z_override?, bc_sample?, max_epochs?}. epochs is a t_days list, default auto.'
     payload = request.get_json(force=True, silent=True) or {}
     transient_id = payload.get('transient_id')
     if not transient_id:
-        abort(400, description='缺少 transient_id')
+        abort(400, description='Missing transient_id')
     epochs = payload.get('epochs')
     if epochs is not None:
         if (not isinstance(epochs, list) or not epochs
                 or any(not isinstance(e, (int, float)) or e <= 0
                        for e in epochs)):
-            abort(400, description='epochs 必须为非空正数 t_days 列表')
+            abort(400, description='epochs must be a non-empty list of positive t_days')
     try:
         dt_frac = float(payload.get('dt_frac', 0.1))
         max_epochs = int(payload.get('max_epochs', 30))
     except (TypeError, ValueError):
-        abort(400, description='dt_frac/max_epochs 参数非法')
+        abort(400, description='Invalid dt_frac/max_epochs parameters')
     if dt_frac <= 0:
-        abort(400, description='dt_frac 必须 > 0')
-    max_epochs = max(1, min(max_epochs, 30))  # 每历元含网格拟合，硬性上限 30
+        abort(400, description='dt_frac must be > 0')
+    max_epochs = max(1, min(max_epochs, 30))  # Each epoch includes a grid fit; a hard cap of 30
     sess = get_session()
     try:
         if sess.get(Transient, transient_id) is None:
-            abort(404, description=f'暂现源不存在: {transient_id}')
+            abort(404, description=f"Transient does not exist: {transient_id}")
         try:
             result = sed_bolometric.pseudo_bolometric(
                 sess, transient_id, epochs=epochs,

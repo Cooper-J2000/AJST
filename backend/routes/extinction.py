@@ -1,9 +1,4 @@
-"""
-银河系消光改正
-GET  /api/extinction/status            — 功能可用性 + 改正覆盖统计
-POST /api/extinction/run               — 执行改正（body: {} 全部源 / {"transient_id": "..."} 单源 / {"lightcurve_id": N} 单点）
-POST /api/extinction/clear             — 清除改正结果（参数同 run）
-"""
+'Galactic extinction correction. GET /api/extinction/status — feature availability + correction coverage statistics. POST /api/extinction/run — run correction (body: {} all sources / {"transient_id": "..."} one source / {"lightcurve_id": N} one point). POST /api/extinction/clear — clear correction results (same parameters as run)'
 from flask import Blueprint, request, jsonify
 from sqlalchemy import func
 from app import get_session, require_admin
@@ -12,8 +7,8 @@ import extinction
 
 extinction_bp = Blueprint('extinction', __name__)
 
-# 光学窗口说明（run/clear 响应固定附带）
-NOTE_OPTICAL = '银河系消光改正仅对光学/紫外/红外波段（1000 Å–1 mm）生效，射电与 X 射线数据点不参与改正'
+# The optical-window note (always attached to the run/clear responses)
+NOTE_OPTICAL = 'Galactic extinction correction applies only to optical/UV/infrared bands (1000 Å–1 mm); radio and X-ray data points are not included in the correction'
 
 
 @extinction_bp.route('/status', methods=['GET'])
@@ -23,7 +18,7 @@ def get_status():
         st = extinction.status()
         st['n_corrected'] = sess.query(func.count(Lightcurve.id)).filter(
             Lightcurve.gext_corr.is_(True)).scalar()
-        # 可改正的光学数据点：源有坐标 + 波段在滤波器表中
+        # Correctable optical data points: the source has coordinates + the band is in the filters table
         n_eligible = sess.query(func.count(Lightcurve.id)).join(
             Transient, Lightcurve.transient_id == Transient.id
         ).join(FilterDef, Lightcurve.band == FilterDef.id).filter(

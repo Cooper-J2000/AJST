@@ -1,37 +1,4 @@
-"""L2: specphot **P1 收口验收**补遗（02 §9 P1 行 / §10 审计后缺口的集中落地）。
-
-本文件只补既有 specphot 测试（test_l1_specphot_*、test_l2_specphot_*）审计后
-**缺失**的 T-* 条目；已覆盖条目不在此重复（映射表见 P1 收口汇报）：
-
-  T-8   前端 buildPhotometryRequest 默认值表 vs 服务端 photometry.py 默认表逐项比对
-  T-10  ST 零点口径：按 §10 原文明文标记 skip（M-5 前不运行，原因内联）
-  T-11  FZ-1 的 P1 可测半段：S1 恒观测系积分 ⇒ 改 z 只回显不改数（CA-07 /
-        frame.x / kcorr / flux_transform_applied 回显；T-36 的 P1 回显半段同在此）
-  T-23  错误/告警码：源码级无表外码 + E 码 wire 映射与中文文案 + P1 可触发的
-        CA 码逐例触发且文案非空（§5.3/§5.4 的 P1 子集）
-  T-25  并发：闸门占用 ⇒ 慢方 E-12(429)；双线程同时提交 ⇒ 无 500、无死锁
-  T-38  IA-8 分档：后端可发的每个 CA 码在前端 groupOf 都有分档（不落 'other'）
-  T-41  上传闸门补遗：字节闸精确边界（恰 2,000,000 B 收 / 2,000,001 B 拒）+
-        HTTP 层 413/400 细分（§5.3：body_too_big/too_many_points ⇒ 413，其余 400）
-  T-42  AnchorSet 服务端半段：同波段冲突 ⇒ E-14(band_conflict) 列两行；取消勾选
-        ⇒ 不进 n_bands_used 且不触发 E-10；只留 1 个勾选波段 ⇒ CA-14
-  T-43  只拿 hash 不带数组 ⇒ 显式 4xx（不 500、不静默出数）；不同 hash 不互命中缓存
-  T-47  上传件零残留：catadata/ + backend/ 文件数与逐文件 mtime、DB 三表行数与
-        max(id) 前后逐项相同（T-24 同一快照口径、自带 READ ONLY 连接）；进程内
-        结果缓存不含谱数组（ST-3/ST-12/RO-5 代码级断言）
-  T-48  诊断六开关：任一开启 ⇒ 501 feature_disabled；全关（{} 与六键全 false）
-        与不带 diagnostics 键的基线响应逐字节相同（清缓存后各自独立复算再比）
-  T-61  代理去偏＝估计量本身：σ̂/σ_true ≈ k_proxy(ρ,j)（1%），去偏后回收 1%；
-        k_proxy 文献锚点 0.6455/0.8292/0.2646（F-97①）
-  T-62  双 j 稳定性的估计量层判据：白噪声 j=1/j=2 不可区分（<3%）；AR(1) 下
-        j=C_SIGMA_STRIDE 的估计系统性更大（取大者语义，F-97⑤）
-  T-63/T-64 的 P1 结构扫描：err_source{} 词表、err_scope{} 词表、'none' ⇒ 键值
-        为 JSON null + 书面原因（不得 0/''/NaN 冒充）、有误差键必有配对量值键
-
-纪律：一律不用 db_cur 夹具；T-47 自带 psycopg2 只读连接（READ ONLY +
-statement_timeout，连不上按 T-24 明文判未完成而非 skip）；随机判据 seed =
-20260927（§10.1 元判据）；全链只读，上传件不落盘。
-"""
+"L2: specphot's **P1 closing acceptance** addendum (02 §9's P1 row / §10's post-audit gap landings, concentrated). This file only adds the T-* entries that the existing specphot tests (test_l1_specphot_*, test_l2_specphot_*) were found **missing** after audit; already-covered entries are not repeated here (the mapping table is in P1's closing report): T-8: the frontend buildPhotometryRequest's defaults table compared item by item against the server photometry.py's defaults table. T-10: the ST zeropoint convention: marked skip per §10's original text (not run before M-5, the reason inlined). T-11: FZ-1's P1-measurable half: S1 always integrates in the observer frame ⇒ changing z only echoes without changing numbers (CA-07 / frame.x / kcorr / flux_transform_applied echoes; T-36's P1 echo half is here too). T-23: error/warning codes: no off-table codes at the source level + the E codes' wire mapping and English copy + P1-triggerable CA codes each triggered with non-empty copy (§5.3/§5.4's P1 subset). T-25 concurrency: a gate occupied ⇒ the slow side gets E-12(429); two threads submitting simultaneously ⇒ no 500s, no deadlocks. T-38 IA-8's tiering: every CA code the backend can emit has a tier in the frontend's groupOf (never falling to 'other'). T-41's upload-gate addendum: the byte gate's exact boundary (exactly 2,000,000 B accepted / 2,000,001 B refused) + the HTTP layer's 413/400 split (§5.3: body_too_big/too_many_points ⇒ 413, the rest 400). T-42 AnchorSet's server half: a same-band conflict ⇒ E-14(band_conflict) listing both rows; unticking ⇒ out of n_bands_used without triggering E-10; only 1 ticked band left ⇒ CA-14. T-43: taking only the hash without the array ⇒ an explicit 4xx (never 500, never silently emitting numbers); different hashes never hit each other's cache. T-47 uploads leave zero residue: catadata/ + backend/'s file counts and per-file mtimes, and the DB's three tables' row counts and max(id), all identical before/after (T-24's same snapshot convention, carrying its own READ ONLY connection); the in-process result cache holds no spectrum arrays (ST-3/ST-12/RO-5 asserted at the code level). T-48 the diagnostics' six switches: any one on ⇒ 501 feature_disabled; all off ({} with all six keys false) byte-identical to the baseline response without a diagnostics key (each recomputed independently after cache clearing, then compared). T-61: proxy de-biasing = the estimator itself: σ̂/σ_true ≈ k_proxy(ρ,j) (1%), recovering 1% after de-biasing; k_proxy's literature anchors 0.6455/0.8292/0.2646 (F-97①). T-62: the dual-j stability's estimator-level criterion: under white noise j=1/j=2 indistinguishable (<3%); under AR(1), j=C_SIGMA_STRIDE's estimate runs systematically larger (the take-the-larger semantics, F-97⑤). T-63/T-64' P1 structural scans: err_source{}'s vocabulary, err_scope{}'s vocabulary, 'none' ⇒ the key's value is JSON null + a written reason (never 0/''/NaN stand-ins), and every error key has its paired value key. Discipline: the db_cur fixture never used; T-47 carries its own psycopg2 read-only connection (READ ONLY + statement_timeout; unreachable is judged incomplete per T-24's letter, never skip); randomized criteria use seed = 20260927 (§10.1' meta-criteria); read-only end to end, uploads never written to disk."
 import json
 import math
 import os
@@ -53,16 +20,16 @@ from specphot.reader import SpecLoadError, load_upload_text
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FRONT_SPECPHOT = os.path.join(_REPO_ROOT, 'frontend', 'js', 'specphot')
 
-ERR_SEED = 20260927          # §10.1 元判据②
+ERR_SEED = 20260927          # §10.1 meta-criterion ②
 
-# §3.12 / U-44：六项诊断增强开关（F-81…F-86），P1 一律渲染但禁用
+# §3.12 / U-44: the six diagnostics enhancement switches (F-81…F-86); in P1 all are rendered but disabled
 DIAG_SIX = ['z_from_lines', 'beta_matrix', 'resp_perturb',
             'anchor_reinsert', 'frame_probe', 'sky_subtract']
 
 E_UNIVERSE = {f'E-{i:02d}' for i in range(1, 16)}
 CA_UNIVERSE = {f'CA-{i:02d}' for i in range(1, 50)}
 
-# F-94① err_source 词表（免配对通道 count/metadata/none 之外的量值通道）
+# F-94① err_source vocabulary (quantity-value channels beyond the pairing-exempt channels count/metadata/none)
 ERR_SOURCE_WORDS = {'covariance', 'covariance_approx', 'delta_method',
                     'bootstrap', 'closed_form', 'profile', 'proxy'}
 
@@ -77,7 +44,7 @@ def client():
 
 def _json(resp):
     assert resp.headers.get('Content-Type', '').startswith('application/json'), \
-        f'{resp.request.path} 不是 JSON 响应'
+        f"{resp.request.path} is not a JSON response"
     return json.loads(resp.get_data(as_text=True))
 
 
@@ -93,13 +60,13 @@ def _clear_result_cache():
         specphot._result_cache.clear()
 
 
-def _has_cjk(s):
-    return bool(re.search(r'[\u4e00-\u9fff]', s or ''))
+def _has_english(s):
+    return bool(re.search(r'[A-Za-z]', s or '')) and not re.search(r'[\u3400-\u9fff]', s or '')
 
 
-# ─── 合成数据（golden 内联，与 test_l2_specphot_photometry 同款口径） ─────
+# Synthetic data (golden inline, the same convention as test_l2_specphot_photometry)
 
-LAMS = [4000.0 + 10.0 * i for i in range(12)]                  # 12 点：<30 ⇒ CA-21
+LAMS = [4000.0 + 10.0 * i for i in range(12)]                  # 12 points: <30 ⇒ CA-21
 F0 = 1e-14
 NOISE = [0.5, 1.3, 0.8, 1.6, 0.9, 1.4, 0.7, 1.2, 1.0, 0.6, 1.1, 0.75]
 FLUX = [F0 * m for m in NOISE]
@@ -135,7 +102,7 @@ def _up_text(n=12):
         f'{4000 + i * 10} 1e-15' for i in range(n))
 
 
-# ═══ T-8：前端默认值表 ⇔ API-2 服务端默认表逐项比对 ═══════════════════════
+# T-8: front-end defaults table ⇔ API-2 server-side defaults table, compared item by item
 
 def _js_source(name):
     with open(os.path.join(FRONT_SPECPHOT, name), encoding='utf-8') as f:
@@ -143,12 +110,10 @@ def _js_source(name):
 
 
 def test_t8_frontend_defaults_match_server_defaults():
-    """T-8：前端默认值（workbench.js params 初值 + results.js 请求体装配）与
-    服务端 photometry.py 的 body.get(..., 默认) 逐项相同；前端所发键集 ⊆ 服务端
-    认的键集（缺的键服务端有默认）。golden 行号以本仓现状注明。"""
+    'T-8: the front-end defaults (workbench.js params initial values + results.js request-body assembly) are identical item by item to the server-side body.get(..., default) in photometry.py; the key set sent by the front end ⊆ the key set the server recognizes (keys that are missing have server-side defaults). golden line numbers noted per the current state of this repo.'
     wb = _js_source('workbench.js')
     m = re.search(r"params: \{([^}]*)\}", wb)
-    assert m, 'workbench.js 的 params 初值未找到'
+    assert m, 'The workbench.js params initial values were not found'
     pairs = dict(re.findall(r"(\w+):\s*('(?:[^']*)'|true|false|[\d.]+)", m.group(1)))
     mono = pairs['allow_mono'] == 'true'
     fe = {
@@ -159,18 +124,18 @@ def test_t8_frontend_defaults_match_server_defaults():
         'mode': pairs['mode'].strip("'"),
         'err_policy': pairs['err_policy'].strip("'"),
         'mask': [],                                       # workbench.js:40 maskRanges: []
-        'redshift': None,                                 # results.js: redshift = nOr(...) ⇒ 空表单即 null
+        'redshift': None,                                 # results.js: redshift = nOr(...) ⇒ an empty form is null
         'dt_tol_d': None if pairs['dt_tol_d'] == "''" else float(pairs['dt_tol_d']),
         'ebv_override': None if pairs['ebv_override'] == "''" else float(pairs['ebv_override']),
         'diagnostics': {},                                # results.js:56 diagnostics: {}
         'preprocess': {},                                 # results.js:57 preprocess: {}
         'mw_correct': pairs['mw_correct'] == 'true',
     }
-    # 服务端默认表 golden（backend/specphot/photometry.py，行号为本仓现状）：
+    # Server-side defaults golden table (backend/specphot/photometry.py; line numbers per the current state of this repo):
     server = {
         'weighting': 'photon',        # :437 body.get('weighting', 'photon')
         'band_mode': 'integrated',    # :437 body.get('band_mode', 'integrated')
-        'allow_mono': False,          # :458 mono 仅在显式 allow_mono is True 时放行
+        'allow_mono': False,          # :458 mono is admitted only when allow_mono is explicitly True
         'mag_system': 'AB',           # :438
         'mode': 'auto',               # :438
         'err_policy': 'auto',         # :439
@@ -178,20 +143,20 @@ def test_t8_frontend_defaults_match_server_defaults():
         'redshift': None,             # :472 body.get('redshift', None)
         'dt_tol_d': None,             # :474
         'ebv_override': None,         # :471 mwq.get('ebv') is None ⇒ None
-        'diagnostics': {},            # :419 diag = diag or {}（恒在场、未开启为空对象）
-        'preprocess': {},             # P1b：前端缺省不带键 ⇒ 服务端恒等态（Q-33）
-        'mw_correct': True,           # mwq.get('correct', True)：缺键默认 true（§5.2.1 规范默认）
+        'diagnostics': {},            # :419 diag = diag or {} (always present; an empty object when not enabled)
+        'preprocess': {},             # P1b: front-end defaults omit keys ⇒ the server-side identity state (Q-33)
+        'mw_correct': True,           # mwq.get('correct', True): a missing key defaults to true (the §5.2.1 canonical default)
     }
-    # 键集：前端 buildPhotometryRequest 所发键 ⊆ 服务端读取的键（缺键服务端有默认）
+    # Key set: the keys sent by the front-end buildPhotometryRequest ⊆ the keys the server reads (missing keys have server-side defaults)
     rs = _js_source('results.js')
-    # 显示修复（2026-10-02）：mono 开启且选中无曲线波段才走 mono——纯曲线波段保持
-    # integrated（CA-04 只标在确实走单色近似的行）；无曲线波段在 mono 开启后可选
+    # Display fix (2026-10-02): mono is used only when mono is on and a band without a curve is selected — pure-curve bands stay
+    # integrated (CA-04 is flagged only on rows that really take the monochromatic approximation); bands without curves become selectable once mono is on
     assert re.search(r"const useMono = S\.params\.allow_mono === true && anyNoCurve", rs)
     assert re.search(r"band_mode: useMono \? 'mono' : 'integrated'", rs)
-    # P1b：preprocess 从恒等字面量改为按非默认键装配（errcol_choice 等；缺省 =
-    # 不带键 = 服务端恒等态），Q-33 形态与 T-8 默认值语义不变
-    # P2c：diagnostics 从恒等字面量改为按 diagFlags 只装配勾选项（Q-27 只收
-    # 布尔；默认全关 ⇒ 空对象，与服务端 diag = diag or {} 的缺省态同形）
+    # P1b: preprocess changed from an identity literal to assembling by non-default keys (errcol_choice etc.; omitting keys
+    # by default = the server-side identity state); the Q-33 shape and the T-8 defaults semantics unchanged
+    # P2c: diagnostics changed from an identity literal to assembling only the ticked items per diagFlags (Q-27 accepts only
+    # booleans; all off by default ⇒ empty object, the same shape as the server-side diag = diag or {} default state)
     assert "Object.entries(S.diagFlags" in rs
     assert re.search(r"body\.preprocess = pp;", rs)
     assert re.search(r"if \(S\.params\.errcol_choice\) pp\.errcol_choice", rs)
@@ -208,38 +173,31 @@ def test_t8_frontend_defaults_match_server_defaults():
         assert fe[k] == v, k
 
 
-# ═══ T-10：ST 零点口径（按 §10 原文明文 skip） ═══════════════════════════
+# T-10: the ST zeropoint convention (skipped per the explicit §10 original text)
 
-@pytest.mark.skip(reason='T-10 待 M-5（Vega 参考谱入库）后运行：P1 库内无 Vega 谱，'
-                         'ST 请求已被 E-08/400 显式拒绝（见 '
-                         'test_l2_specphot_photometry.test_f48_mag_system_st_rejected '
-                         '与 test_l1_specphot_fluxcal.test_f48_st_rejected_in_p1）。'
-                         'Vega 谱入库后本例才可断言 m_ST ≈ 0.03（容差 0.05）。')
+@pytest.mark.skip(reason='T-10 runs only after M-5 (ingesting the Vega reference spectrum): in P1 there is no Vega spectrum in the database and ST requests are already explicitly rejected with E-08/400 (see test_l2_specphot_photometry.test_f48_mag_system_st_rejected and test_l1_specphot_fluxcal.test_f48_st_rejected_in_p1). Only after the Vega spectrum is ingested can this case assert m_ST ≈ 0.03 (tolerance 0.05).')
 def test_t10_st_zero_point_with_vega_reference():
-    raise AssertionError('M-5 完成前不应运行（见 skip 原因）')
+    raise AssertionError('Must not run before M-5 is complete (see the skip reason)')
 
 
-# ═══ T-11（FZ-1 的 P1 半段）＋ T-36 的回显半段 ════════════════════════════
+# T-11 (the P1 half of FZ-1) + the echo half of T-36
 
 def test_t11_p1_observatory_frame_invariance_and_frame_echo(client):
-    """P1 的 S1 恒观测系积分（photometry.py Q-12 注记）：改 z 只进回显与 CA-07，
-    不得改动任何合成测光数（FZ-1 的静止系平移等价属 P1 余项，余项未做前
-    「z 不改数」就是本期的可判形式）。同时钉 T-36 的 P1 回显半段：
-    kcorr='none' 与 flux_transform_applied='none'。"""
+    'The S1 of P1 always integrates in the observer frame (the photometry.py Q-12 note): changing z only enters the echo and CA-07, and must not alter any synthetic photometry numbers (the rest-frame shift equivalence of FZ-1 is a P1 leftover; until that leftover is done, "z does not change numbers" is the decidable form for this cycle). At the same time it pins the P1 echo half of T-36: kcorr=\'none\' and flux_transform_applied=\'none\'.'
     _login(client)
     d0 = _post(client, _upload_body(meta={'flux_unit': 'erg/s/cm^2/Angstrom'}))
     dz = _post(client, _upload_body(meta={'flux_unit': 'erg/s/cm^2/Angstrom', 'z': 0.5}))
-    assert dz['frame']['x'] == pytest.approx(1.5)            # (1+z) 逐值回显
+    assert dz['frame']['x'] == pytest.approx(1.5)            # (1+z) echoed value by value
     assert dz['frame']['z_source'] == 'user'
-    assert d0['results'] == dz['results']                    # z 不改任何结果数值
-    assert dz['kcorr'] == 'none' and dz['flux_transform_applied'] == 'none'   # T-36 P1 半段
+    assert d0['results'] == dz['results']                    # z changes no result values
+    assert dz['kcorr'] == 'none' and dz['flux_transform_applied'] == 'none'   # T-36 P1 half
     ca07 = [w for w in dz['warnings'] if w['code'] == 'CA-07'
             and w.get('reason') == 'band_shift_only']
     assert ca07 and '0.5' in ca07[0]['message']
     assert not any(w['code'] == 'CA-07' for w in d0['warnings'])
 
 
-# ═══ T-23：契约覆盖的 P1 子集（无表外码 + wire 映射 + 逐例触发 + 中文文案） ══
+# T-23: the P1 subset covered by the contract (no out-of-table codes + wire mapping + per-case triggering + English messages)
 
 def _emitted_codes():
     pat = re.compile(r"'((?:E|CA)-\d{2})'")
@@ -253,15 +211,13 @@ def _emitted_codes():
 
 
 def test_t23_no_codes_outside_the_closed_universe():
-    """T-23 反向抽查的服务端形式：backend/specphot 发出的每个码都落在
-    §5.3 的 E-01…E-15 与 §5.4 的 CA-01…CA-49 闭集内（不得发明新码）。"""
+    'The server-side form of the T-23 reverse spot-check: every code emitted by backend/specphot falls within the closed sets of E-01…E-15 in §5.3 and CA-01…CA-49 in §5.4 (no invented codes).'
     emitted = _emitted_codes()
     assert emitted <= (E_UNIVERSE | CA_UNIVERSE), emitted - (E_UNIVERSE | CA_UNIVERSE)
 
 
-def test_t23_e_wire_mapping_http_and_chinese_wording(client):
-    """§5.3 E-01…E-15（P1 已上线的十个 wire 码）：code/HTTP 映射正确且文案为
-    非空中文。E-07 按 reason 细分 413/400（body_too_big/too_many_points ⇒ 413）。"""
+def test_t23_e_wire_mapping_http_and_english_wording(client):
+    '§5.3 E-01…E-15 (the ten wire codes already live in P1): the code/HTTP mapping is correct and the message is non-empty English. E-07 is split into 413/400 by reason (body_too_big/too_many_points ⇒ 413).'
     app = client.application
     cases = [
         ('E-01', 'spectrum_not_found', 404, None),
@@ -280,16 +236,15 @@ def test_t23_e_wire_mapping_http_and_chinese_wording(client):
     with app.test_request_context():
         for code, wire, http, reason in cases:
             kw = {} if reason is None else {'reason': reason}
-            e = SpecLoadError(code, f'测试注入的中文错误文案（{code}）', **kw)
+            e = SpecLoadError(code, f"The English error message injected by the test ({code})", **kw)
             resp, st = specphot._load_error_response(e)
             d = json.loads(resp.get_data(as_text=True))
             assert st == http and d['code'] == wire, (code, reason)
-            assert _has_cjk(d['error']), code
+            assert _has_english(d['error']), code
 
 
-def test_t23_ca_codes_triggered_with_nonempty_chinese(client):
-    """T-23 的 P1 逐例触发：P1 实现可发的每个 CA 码至少一例触发，且 message
-    非空中文（§5.4）。CA-30 走库内谱读侧（reader 级，不写库）。"""
+def test_t23_ca_codes_triggered_with_nonempty_english(client):
+    'T-23 P1 per-case triggering: every CA code the P1 implementation can emit is triggered at least once, and message is non-empty English (§5.4). CA-30 goes through the in-database spectrum read side (reader level, no database writes).'
     _login(client)
     seen = {}
 
@@ -300,40 +255,40 @@ def test_t23_ca_codes_triggered_with_nonempty_chinese(client):
             for w in r.get('warnings', []):
                 seen.setdefault(w['code'], w['message'])
 
-    # 1. 基础 anchored（自定义曲线 12 点）：CA-01/02/06/14/15/21/34
+    # 1. Basic anchored (custom curve, 12 points): CA-01/02/06/14/15/21/34
     collect(_post(client, _upload_body(anchor_rows=ANCHOR18)))
-    # 2. 完全不重叠的行：CA-05（row_rejected_no_overlap）
+    # 2. Completely non-overlapping rows: CA-05 (row_rejected_no_overlap)
     far = {'band': 'test-far-uv', 'lam_aa': [9000.0, 9050.0, 9100.0],
            't': [0.0, 1.0, 0.0], 'curve_kind': 'unknown'}
     collect(_post(client, _upload_body(meta={'flux_unit': 'erg/s/cm^2/Angstrom'},
                                        bands=['test-custom-r', 'test-far-uv'],
                                        custom_curves=[CC, far])))
-    # 3. m_syn 越出合理域：CA-03（量级 1e-20 ⇒ m_syn≈29.6 > C_MAG_SANITY_HI，
-    #    mag 族按 null 出）。定标双键矛盾的 CA-03 在 L1 已触发
-    #    （test_t33_uncal_kind_matrix）；上传件路径 flux_type 恒文件侧读，
-    #    HTTP 层造不出矛盾对（T-54③ 的纪律本身）。
+    # 3. m_syn outside the sane domain: CA-03 (magnitude 1e-20 ⇒ m_syn≈29.6 > C_MAG_SANITY_HI,
+    # the mag family is emitted as null). The CA-03 from contradictory calibration dual keys is already triggered at L1
+    # (test_t33_uncal_kind_matrix); on the upload path flux_type is always read from the file side,
+    # and the HTTP layer cannot produce a contradictory pair (the very discipline of T-54③).
     collect(_post(client, _upload_body(flux=[1e-20] * 12,
                                        meta={'flux_unit': 'erg/s/cm^2/Angstrom'})))
-    # 4. 单色近似 CA-04 的**前提分支**：无曲线 + allow_mono ⇒ band_integrals
-    #    走 band_mode='mono'（F-16）。当前库态 29/29 注册波段全有曲线、
-    #    未注册波段先被 E-04(curve_missing) 拒 ⇒ CA-04 经 API 不可达（数据态
-    #    而非代码态）；此处钉函数级分支 + 源码级文案在场（见下方断言）。
+    # 4. The **premise branch** of the monochromatic approximation CA-04: no curve + allow_mono ⇒ band_integrals
+    # goes band_mode='mono' (F-16). In the current database state all 29/29 registered bands have curves,
+    # and unregistered bands are rejected first by E-04(curve_missing) ⇒ CA-04 is unreachable via the API (a data state,
+    # not a code state); here the function-level branch is pinned + the source-level message presence (see the assertion below).
     import numpy as np
     import specphot.response as R
     out = R.band_integrals(np.asarray(LAMS), np.asarray([1e-14] * 12),
                            None, None, weighting='photon', mask_ranges=[],
                            allow_mono=True, mono_lam_ref=4045.0)
     assert out['band_mode'] == 'mono' and out['fnu_cgs'] > 0
-    # 5. 读侧丢弃：CA-10
+    # 5. Read-side discard: CA-10
     flux = list(FLUX)
     flux[3] = None
     collect(_post(client, _upload_body(flux=flux, anchor_rows=ANCHOR18)))
-    # 6. z>0.05 未做静止系改正：CA-07(band_shift_only)
+    # 6. z>0.05 without rest-frame correction: CA-07(band_shift_only)
     collect(_post(client, _upload_body(meta={'flux_unit': 'erg/s/cm^2/Angstrom',
                                             'z': 0.5})))
-    # 7. 缺坐标且要求银消改正：CA-23(ext_no_coords)
+    # 7. Missing coordinates while Galactic extinction correction is requested: CA-23(ext_no_coords)
     collect(_post(client, _upload_body(anchor_rows=ANCHOR18, mw={'correct': True})))
-    # 8. κ* 外推：CA-19（锚点波段 pivot 4060 在锚点色域内，目标波段 4045 在域外）
+    # 8. κ* extrapolation: CA-19 (the anchor band pivot 4060 is inside the anchor color domain, the target band 4045 is outside it)
     collect(_post(client, _upload_body(bands=['test-custom-r', 'test-narrow-r'],
                                        custom_curves=[CC, NL],
                                        anchor_rows=[{'band': 'test-narrow-r', 'mag': 18.0,
@@ -343,13 +298,13 @@ def test_t23_ca_codes_triggered_with_nonempty_chinese(client):
     missing = expected - set(seen)
     assert not missing, missing
     for c, msg in seen.items():
-        assert _has_cjk(msg), c
-    # CA-04：源码级在场且文案非空中文（API 级触发受当前库态限制，见上）
+        assert _has_english(msg), c
+    # CA-04: present at source level with a non-empty English message (API-level triggering is limited by the current database state, see above)
     src = open(os.path.join(_REPO_ROOT, 'backend', 'specphot', 'photometry.py'),
                encoding='utf-8').read()
     m_ca04 = re.search(r"'code': 'CA-04', 'message': '([^']+)'", src)
-    assert m_ca04 and _has_cjk(m_ca04.group(1))
-    # CA-30：gext 二级谱（V-16 / W-22 的服务端证据）
+    assert m_ca04 and _has_english(m_ca04.group(1))
+    # CA-30: the gext secondary spectrum (the server-side evidence of V-16 / W-22)
     payload = {'meta': {'id': 9, 'transient_id': 'T1', 'wavelength_type': None,
                         'gext_corr': True, 'gext_ebv': '0.0247', 'gext_rv': '3.1',
                         'parent_filename': 'parent.dat'},
@@ -357,10 +312,10 @@ def test_t23_ca_codes_triggered_with_nonempty_chinese(client):
                                           'data': [[4000.0, 1e-15]]}}}}
     ls = reader.load_catalog_spectrum(payload)
     ca30 = next(w for w in ls['warnings'] if w['code'] == 'CA-30')
-    assert _has_cjk(ca30['message'])
+    assert _has_english(ca30['message'])
 
 
-# ═══ T-25：并发（闸门慢方 E-12；无 500、无死锁） ══════════════════════════
+# T-25: concurrency (the slow side of the gate is E-12; no 500, no deadlock)
 
 def test_t25_gate_held_slow_request_gets_e12(client):
     _login(client)
@@ -370,15 +325,13 @@ def test_t25_gate_held_slow_request_gets_e12(client):
                         json=_upload_body(anchor_rows=ANCHOR18))
         assert r.status_code == 429
         d = _json(r)
-        assert d['code'] == 'server_busy' and 'retry_after_s' in d   # E-12：不排队
+        assert d['code'] == 'server_busy' and 'retry_after_s' in d   # E-12: no queueing
     finally:
         specphot._compute_gate.release()
 
 
 def test_t25_two_concurrent_computes_no_500_no_deadlock(client):
-    """S1 × S1 同时提交：状态 ∈ {200, 429}、至少一方成功、双方都返回
-    （join 超时 = 死锁判据）。与 sedfit 的跨端点并发属宿主侧行为，P1 以本模块
-    闸门自身验证（收口汇报裁量项）。"""
+    "S1 × S1 submitted simultaneously: status ∈ {200, 429}, at least one side succeeds, both sides return (a join timeout = the deadlock criterion). Cross-endpoint concurrency with sedfit is host-side behavior; P1 validates it through this module's own gate (a discretionary item of the close-out report)."
     _login(client)
     results = {}
 
@@ -398,34 +351,32 @@ def test_t25_two_concurrent_computes_no_500_no_deadlock(client):
         t.start()
     for t in threads:
         t.join(60)
-    assert not any(t.is_alive() for t in threads), '并发请求未返回（疑似死锁）'
-    assert set(results.values()) <= {200, 429}, results      # 无 500
+    assert not any(t.is_alive() for t in threads), 'A concurrent request did not return (suspected deadlock)'
+    assert set(results.values()) <= {200, 429}, results      # no 500
     assert 200 in results.values(), results
 
 
-# ═══ T-38：IA-8 分档完备（P1 可发码 × 前端 groupOf） ══════════════════════
+# T-38: IA-8 tier completeness (P1 emittable codes × the front-end groupOf)
 
 def test_t38_frontend_grouping_covers_every_emitted_ca_code():
-    """P1 期间前端是 CA 码唯一的呈现层（IA-8）：后端 specphot 源码可发的每个
-    CA 码都必须在 results.js 的 groupOf 有明确分档（CA-07 按 reason 分流，
-    亦须显式在场），不得落 'other' 兜底；分档键集 ⊆ GROUPS 定义的档。"""
+    "During P1 the front end is the only presentation layer for CA codes (IA-8): every CA code the back-end specphot source can emit must have an explicit tier in results.js's groupOf (CA-07 branches by reason and must also be explicitly present) and must not fall into the 'other' fallback; the tier key set ⊆ the tiers defined by GROUPS."
     rs = _js_source('results.js')
     gmap = dict(re.findall(r"'(CA-\d{2})':\s*'(\w+)'", rs))
     assert set(gmap) <= CA_UNIVERSE
     emitted = {c for c in _emitted_codes() if c.startswith('CA-')}
     ungrouped = {c for c in emitted if c not in gmap and c != 'CA-07'}
     assert not ungrouped, ungrouped
-    assert "w.code === 'CA-07'" in rs                        # reason 分流支在场
+    assert "w.code === 'CA-07'" in rs                        # The reason-branching arm is present
     groups = set(re.findall(r"\['(\w+)',\s*'[^']*',\s*'\w+'\]", rs))
     assert {'input', 'anchor', 'approx', 'cover', 'err', 'readq', 'time',
             'z', 'interp', 'other'} <= groups
     assert set(gmap.values()) <= groups
 
 
-# ═══ T-41（补遗）：字节闸精确边界 + HTTP 层 413/400 细分 ══════════════════
+# T-41 (addendum): the exact byte-gate boundary + the HTTP-layer 413/400 split
 
 def test_t41_byte_gate_exact_boundary():
-    """恰 C_MAX_UPLOAD_BYTES 字节收下；2,000,001 B ⇒ E-07(body_too_big)。"""
+    'Exactly C_MAX_UPLOAD_BYTES bytes are accepted; 2,000,001 B ⇒ E-07(body_too_big).'
     head = '# wavelength_unit: angstrom\n'
     rows = ''.join(f'{4000 + i * 10} 1e-15\n' for i in range(12))
     pad_len = C_MAX_UPLOAD_BYTES - len(head) - len(rows) - len('# pad: \n')
@@ -440,11 +391,10 @@ def test_t41_byte_gate_exact_boundary():
 
 
 def test_t41_http_413_vs_400_split(client):
-    """§5.3 E-07：body_too_big / too_many_points ⇒ 413；ragged 列数 ⇒ 400
-    （E-14 族 upload_unparseable，附 first_bad_line）。"""
+    '§5.3 E-07: body_too_big / too_many_points ⇒ 413; a ragged column count ⇒ 400 (the E-14 family upload_unparseable, with first_bad_line attached).'
     _login(client)
     too_many = '# wavelength_unit: angstrom\n' + '\n'.join(
-        f'{4000 + i} 1e-15' for i in range(20001))           # <2 MB ⇒ 点数闸先行
+        f'{4000 + i} 1e-15' for i in range(20001))           # <2 MB ⇒ the point-count gate goes first
     r = client.post('/api/specphot/parse', json={'text': too_many})
     d = _json(r)
     assert r.status_code == 413 and d['code'] == 'input_over_limit'
@@ -457,11 +407,10 @@ def test_t41_http_413_vs_400_split(client):
     assert d2['reason'] == 'upload_unparseable'
 
 
-# ═══ T-42（服务端半段）：AnchorSet ════════════════════════════════════════
+# T-42 (server-side half): AnchorSet
 
 def test_t42_band_conflict_lists_both_rows(client):
-    """F-78①：源表/手加（此处两条手加同形）同波段 ⇒ E-14(reason=band_conflict)
-    且列出冲突两行；服务端不得替用户择一。前端 CA-33 已在 GUI 走查覆盖。"""
+    'F-78①: source table / manually added (here the two manually added entries share the same shape) on the same band ⇒ E-14(reason=band_conflict) listing the two conflicting rows; the server must not pick one for the user. The front-end CA-33 is already covered by the GUI walkthrough.'
     _login(client)
     rows = [{'band': 'test-custom-r', 'mag': 18.0, 'mag_system': 'AB', 'mag_err': 0.05},
             {'band': 'test-custom-r', 'mag': 19.0, 'mag_system': 'AB', 'mag_err': 0.05}]
@@ -474,15 +423,14 @@ def test_t42_band_conflict_lists_both_rows(client):
 
 
 def test_t42_deselected_band_excluded_without_e10(client):
-    """F-78②：取消勾选的行不进 n_bands_used、仍留在表里计入
-    n_anchor_excluded，且不触发 E-10（与配对失败是两件事）。"""
+    'F-78②: unticked rows do not enter n_bands_used, stay in the table counting into n_anchor_excluded, and do not trigger E-10 (pairing failure is a different matter).'
     _login(client)
     rows = [{'band': 'test-custom-r', 'mag': 18.0, 'mag_system': 'AB', 'mag_err': 0.05},
             {'band': 'test-custom-b', 'mag': 19.0, 'mag_system': 'AB', 'mag_err': 0.05}]
     d = _post(client, _upload_body(bands=['test-custom-r', 'test-custom-b'],
                                    custom_curves=[CC, CB], anchor_rows=rows,
                                    anchor_bands=['test-custom-r']))
-    assert d['mode_effective'] == 'anchored'                 # 200 ⇒ 无 E-10
+    assert d['mode_effective'] == 'anchored'                 # 200 ⇒ no E-10
     assert d['s_anchor']['n_bands_used'] == 1
     assert d['n_anchor_excluded'] == 1
     used = {r['band']: r['used'] for r in d['anchor_rows']}
@@ -496,17 +444,16 @@ def test_t42_single_checked_band_gives_ca14_not_pairing_failure(client):
                                    anchor_rows=[{'band': 'test-custom-b', 'mag': 18.0,
                                                  'mag_system': 'AB', 'mag_err': 0.05}],
                                    anchor_bands=['test-custom-b']))
-    assert d['mode_effective'] == 'anchored'                 # 不是配对失败（E-10）
+    assert d['mode_effective'] == 'anchored'                 # not a pairing failure (E-10)
     assert d['s_anchor']['n_bands_used'] == 1
-    assert d['s_anchor']['chi2'] is None                     # F-12：单波段无一致性检验
+    assert d['s_anchor']['chi2'] is None                     # F-12: a single band has no consistency check
     assert any(w['code'] == 'CA-14' for w in d['warnings'])
 
 
-# ═══ T-43（补遗）：hash-only 拒绝 + 不同 hash 不互命中缓存 ═════════════════
+# T-43 (addendum): hash-only rejection + different hashes do not hit each other's cache
 
 def test_t43_hash_without_arrays_explicitly_rejected(client):
-    """A-7「spec_hash 不是身份」：只拿 hash 不带数组来算 ⇒ 永远 E-01（404
-    spectrum_not_found），不 500、不静默出数（T-43 原文口径）。"""
+    'A-7 "spec_hash is not the identity": computing with only the hash and no array ⇒ always E-01 (404 spectrum_not_found), no 500, no silent numbers (the T-43 original convention).'
     _login(client)
     body = _upload_body()
     body['spectrum'] = {'spec_hash': '0123456789abcdef'}
@@ -526,11 +473,10 @@ def test_t43_distinct_hash_never_cross_hits_cache(client):
     assert abs(d1['results'][0]['mag'] - d2['results'][0]['mag']) > 1e-3
 
 
-# ═══ T-47：上传件零残留（T-24 同一快照口径） ══════════════════════════════
+# T-47: zero residue of uploads (the same snapshot convention as T-24)
 
 def _dsn():
-    """T-24 的 DSN 链：AJST_TEST_DATABASE_URL → DATABASE_URL → 生产配置默认值
-    （与 test_l3_db_invariants 同链，不另写连接串）。"""
+    'The T-24 DSN chain: AJST_TEST_DATABASE_URL → DATABASE_URL → production configuration defaults (the same chain as test_l3_db_invariants; no separate connection string is written).'
     import os as _os
     for var in ('AJST_TEST_DATABASE_URL', 'DATABASE_URL'):
         v = _os.environ.get(var)
@@ -541,11 +487,11 @@ def _dsn():
 
 
 def _db_snapshot():
-    """(快照, 错误)。只读事务 + statement_timeout；绝不写。"""
+    '(snapshot, error). Read-only transaction + statement_timeout; never writes.'
     try:
         import psycopg2
         cn = psycopg2.connect(_dsn(), connect_timeout=5)
-    except Exception as e:      # noqa: BLE001 - 脱库结局由调用方按 T-24 处置
+    except Exception as e:      # noqa: BLE001 - the out-of-database outcome is handled by the caller per T-24
         return None, f'{type(e).__name__}: {e}'
     try:
         cn.set_session(readonly=True, autocommit=False)
@@ -555,14 +501,14 @@ def _db_snapshot():
             for t in ('spectra', 'filters', 'lightcurves'):
                 c.execute(f'SELECT COUNT(*), COALESCE(MAX(id)::text, \'\') FROM {t}')
                 out[t] = tuple(c.fetchone())
-        cn.rollback()           # 只读事务，rollback 仅释放
+        cn.rollback()           # Read-only transaction; the rollback only releases
         return out, None
     finally:
         cn.close()
 
 
 def _fs_snapshot(root):
-    """文件数 + 逐文件 mtime_ns（__pycache__ 字节码缓存不属数据域，剔除）。"""
+    'File count + per-file mtime_ns (the __pycache__ bytecode cache is not part of the data domain and is excluded).'
     snap = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != '__pycache__']
@@ -573,36 +519,33 @@ def _fs_snapshot(root):
 
 
 def test_t47_upload_leaves_zero_residue(client):
-    """RO-5 / ST-12：API-7 解析 + API-2 计算各一遍后，catadata/ 与 backend/
-    的文件数与逐文件 mtime、DB 三表行数与 max(id) 逐项不变；进程内结果缓存
-    不含谱数组（ST-3 只缓存结果）。DB 连不上 ⇒ 按 T-24 明文判未完成（不 skip）。"""
+    'RO-5 / ST-12: after one pass each of API-7 parsing + API-2 computation, the file counts and per-file mtimes of catadata/ and backend/, and the row counts and max(id) of the three DB tables, are unchanged item by item; the in-process result cache holds no spectrum arrays (ST-3 caches only results). If the DB cannot be reached ⇒ judged incomplete per the T-24 explicit text (not skipped).'
     _login(client)
     cat = os.path.join(_REPO_ROOT, 'catadata')
     bak = os.path.join(_REPO_ROOT, 'backend')
     fs0 = (_fs_snapshot(cat), _fs_snapshot(bak))
     db0, err0 = _db_snapshot()
     if db0 is None:
-        pytest.fail(f'T-47：数据库不可达（{err0}）⇒ db_snapshot_status="absent"，'
-                    '本条按未完成处理、不得宣称绿（T-24 明文）')
-    # 走一遍：API-7 解析 + API-2 计算（上传件路径）
+        pytest.fail(f"T-47: database unreachable ({err0}) ⇒ db_snapshot_status=\"absent\"; this item is treated as incomplete and must not be claimed green (the T-24 explicit text)")
+    # One pass: API-7 parsing + API-2 computation (the upload path)
     r = client.post('/api/specphot/parse', json={'text': _up_text()})
     assert r.status_code == 200
     d = _post(client, _upload_body(anchor_rows=ANCHOR18))
     assert d['spectrum_source'] == 'upload'
-    # 快照逐项比对
+    # Snapshot compared item by item
     fs1 = (_fs_snapshot(cat), _fs_snapshot(bak))
     db1, err1 = _db_snapshot()
     assert db1 is not None, err1
-    assert fs1 == fs0, 'catadata/ 或 backend/ 的文件集或 mtime 发生变化'
-    assert db1 == db0, 'DB 行数或 max(id) 发生变化'
-    # 响应与结果缓存均不携带谱数组（ST-3/ST-12：数组只在请求周期内持有）
+    assert fs1 == fs0, 'The file set or mtimes of catadata/ or backend/ changed'
+    assert db1 == db0, 'DB row counts or max(id) changed'
+    # Neither the response nor the result cache carries spectrum arrays (ST-3/ST-12: arrays are held only within the request cycle)
     assert 'lam_aa' not in d and 'flux' not in d
     forbidden = {'lam_aa', 'flux', 'flux_err', 'flux_flambda_cgs'}
 
     def _scan(o):
         if isinstance(o, dict):
             hit = set(o) & forbidden
-            assert not hit, f'结果缓存含谱数组键 {hit}'
+            assert not hit, f"The result cache contains the spectrum-array key {hit}"
             for v in o.values():
                 _scan(v)
         elif isinstance(o, list):
@@ -617,12 +560,10 @@ def test_t47_upload_leaves_zero_residue(client):
     assert h['cache']['entries'] == len(specphot._result_cache)
 
 
-# ═══ T-48：诊断开关总则（U-44） ═══════════════════════════════════════════
+# T-48: the general rule of the diagnostics switches (U-44)
 
 def test_t48_all_off_is_byte_identical_to_baseline(client):
-    """六项全关（diagnostics={} 与六键全 false）的响应与「从未实现这六项」的
-    基线响应逐字节相同。diagnostics{} 恒在场（未开启为空对象）；为排除结果
-    缓存短路，每次请求前清缓存、各自独立复算后再比。"""
+    'The response with all six off (diagnostics={} and all six keys false) is byte-identical to the baseline response "as if these six were never implemented". diagnostics{} is always present (an empty object when not enabled); to rule out result-cache short-circuiting, the cache is cleared before each request and each is recomputed independently before comparison.'
     _login(client)
     body = _upload_body(anchor_rows=ANCHOR18)
     _clear_result_cache()
@@ -641,11 +582,7 @@ def test_t48_all_off_is_byte_identical_to_baseline(client):
 
 
 def test_t48_each_switch_on_phase_gates(client):
-    """P2c 起前三键（F-82/F-83/F-84）解锁走真实现（200，diagnostics 出对应子键，
-    详见 test_l2_specphot_diagnostics_p2c.py 的 T-49/T-50）。后三键 P3c 定态：
-    z_from_lines/frame_probe 走真实现但 M-6 闸门后（200 + null 闸门块，键恒
-    在场，F-94③；两态与数值详见 test_l2_specphot_p3bc.py）；sky_subtract 的
-    消费点在 S3 步 1 的 U-31（F-86）⇒ 本路径 501 phase='P3c'（指路不冒充）。"""
+    "From P2c the first three keys (F-82/F-83/F-84) are unlocked and go through the real implementation (200, diagnostics emitting the corresponding subkeys; see T-49/T-50 in test_l2_specphot_diagnostics_p2c.py for details). The P3c settled state of the last three keys: z_from_lines/frame_probe go through the real implementation but behind the M-6 gate (200 + a null gate block, keys always present, F-94③; the two states and values are in test_l2_specphot_p3bc.py); the consumer of sky_subtract is U-31 in S3 step 1 (F-86) ⇒ this path is 501 phase='P3c' (points the way, does not pass off)."
     _login(client)
     for k in DIAG_SIX:
         r = client.post('/api/specphot/photometry',
@@ -665,14 +602,14 @@ def test_t48_each_switch_on_phase_gates(client):
                 else blk is not None and blk['frame_suggestion'] == 'inconclusive', k
 
 
-# ═══ T-61 / T-62：代理去偏（F-97①）与双 j（F-97⑤）的估计量层判据 ═════════
-# 口径注记（P1 收口汇报裁量项）：F-97① 的「管线级去偏」（σ̂/k_proxy 进 F-55
-# 传播之前生效）与响应层双 j 回显键（两个 σ_px 并回显所取者）在当前实现中
-# 随预处理切片细化（errors.rho_lag1 docstring 明示）；本组测试把**估计量本身**
-# 与文献锚点钉死——管线去偏落地时这两组判据必须同时保持成立。
+# T-61 / T-62: estimator-layer criteria for the proxy de-biasing (F-97①) and the dual-j cross-check (F-97⑤)
+# Convention note (a discretionary item of the P1 close-out report): the "pipeline-level de-biasing" of F-97① (σ̂/k_proxy taking effect before entering F-55
+# propagation) and the response-layer dual-j echo keys (both σ_px with the chosen one echoed) are, in the current implementation,
+# refined along with the preprocessing slices (stated explicitly in the errors.rho_lag1 docstring); this test group pins **the estimator itself
+# and the literature anchors** — when pipeline de-biasing lands, both sets of criteria must keep holding at the same time.
 
 def _k_proxy(rho, j):
-    """F-97①：k_proxy(ρ,j) = sqrt((6 − 8ρ^j + 2ρ^{2j})/6)（规格原文公式）。"""
+    'F-97①: k_proxy(ρ,j) = sqrt((6 − 8ρ^j + 2ρ^{2j})/6) (the formula from the specification original text).'
     return math.sqrt((6.0 - 8.0 * rho ** j + 2.0 * rho ** (2 * j)) / 6.0)
 
 
@@ -686,26 +623,24 @@ def _ar1(rho, n, seed=ERR_SEED):
                                    (0.5, 1), (0.5, 2), (0.5, 3),
                                    (0.9, 1), (0.9, 2), (0.9, 3)])
 def test_t61_second_diff_estimator_matches_k_proxy(rho, j):
-    """T-61：合成 AR(1) 序列（σ_true 已知）上 σ̂/σ_true 与 k_proxy(ρ,j) 一致到
-    1%；去偏（σ̂/k_proxy）后回收 σ_true 到 1% 以内。"""
+    'T-61: on a synthetic AR(1) series (σ_true known), σ̂/σ_true agrees with k_proxy(ρ,j) to 1%; after de-biasing (σ̂/k_proxy), σ_true is recovered to within 1%.'
     sigma_true = 1.3
     series = _ar1(rho, 400_003) * sigma_true
     est = ER.sigma_second_diff(series, j=j)
     assert est is not None
     assert est / sigma_true == pytest.approx(_k_proxy(rho, j), rel=0.01)
-    assert est / _k_proxy(rho, j) == pytest.approx(sigma_true, rel=0.01)   # 去偏后回收
+    assert est / _k_proxy(rho, j) == pytest.approx(sigma_true, rel=0.01)   # Recovery after de-biasing
 
 
 def test_t61_k_proxy_literature_anchors():
-    """F-97① 钉死的三个数值锚点（4 位小数）。"""
+    'The three numeric anchors pinned by F-97① (4 decimal places).'
     assert abs(_k_proxy(0.5, 1) - 0.6455) < 1e-4
     assert abs(_k_proxy(0.5, 2) - 0.8292) < 1e-4
     assert abs(_k_proxy(0.9, 1) - 0.2646) < 1e-4
 
 
 def test_t62_white_noise_dual_j_indistinguishable():
-    """T-62 的白噪声半段（与 T-34 配对）：真白噪声下 j=1 与 j=C_SIGMA_STRIDE
-    两个估计不可区分（<3%），任取其一都回收 σ。"""
+    'The white-noise half of T-62 (paired with T-34): under true white noise the j=1 and j=C_SIGMA_STRIDE estimates are indistinguishable (<3%), and either one recovers σ.'
     rng = np.random.default_rng(ERR_SEED)
     series = rng.normal(0.0, 1.3, 400_003)
     j1 = ER.sigma_second_diff(series, j=1)
@@ -715,8 +650,7 @@ def test_t62_white_noise_dual_j_indistinguishable():
 
 
 def test_t62_correlated_stride_estimate_systematically_larger():
-    """T-62 的相关半段：|ρ|>C_RHO_MIN 时较大步长的估计系统性更大（实现取
-    较大者语义的估计量层证据）；比值 ≈ k_proxy(ρ,2)/k_proxy(ρ,1)。"""
+    'The correlated half of T-62: when |ρ|>C_RHO_MIN the larger-stride estimate is systematically larger (estimator-layer evidence for the take-the-larger semantics of the implementation); the ratio ≈ k_proxy(ρ,2)/k_proxy(ρ,1).'
     series = _ar1(0.5, 400_003)
     j1 = ER.sigma_second_diff(series, j=1)
     j2 = ER.sigma_second_diff(series, j=C_SIGMA_STRIDE)
@@ -724,10 +658,10 @@ def test_t62_correlated_stride_estimate_systematically_larger():
     assert j2 / j1 == pytest.approx(_k_proxy(0.5, 2) / _k_proxy(0.5, 1), rel=0.03)
 
 
-# ─── F-97①⑤ 的管线级判据（响应层；估计量层判据见上两例） ─────────────────
+# The pipeline-level criteria of F-97①⑤ (response layer; the estimator-layer criteria are in the two cases above)
 
 def _body_n(n, series):
-    # flux_unit 声明绝对刻度 ⇒ F-14 双闸判 direct（否则 auto 无锚点落到 model ⇒ 501）
+    # flux_unit declared on an absolute scale ⇒ the F-14 dual gate judges direct (otherwise auto with no anchor falls to model ⇒ 501)
     body = _upload_body(flux=[F0 * (5.0 + s) for s in series],
                         meta={'flux_unit': 'erg/s/cm^2/Angstrom'})
     body['spectrum']['lam_aa'] = [4000.0 + 5.0 * i for i in range(n)]
@@ -735,30 +669,26 @@ def _body_n(n, series):
 
 
 def test_f97_pipeline_correlated_debias_dual_j_echo_and_ca06(client):
-    """F-97①⑤ 管线级（API-2 响应层）：|ρ̂|>C_RHO_MIN 的相关上传件——
-    ① σ̂ 先按 k_proxy(ρ̂, j_used) 去偏再进 F-55 传播（去偏后双 j 都回收 σ_true）；
-    ⑤ 顶层回显 sigma_px_j1/sigma_px_j2/sigma_stride_used，CA-06 呈现两值与所取者。"""
+    'F-97①⑤ pipeline level (API-2 response layer): correlated uploads with |ρ̂|>C_RHO_MIN — ① σ̂ is first de-biased by k_proxy(ρ̂, j_used) before entering F-55 propagation (after de-biasing both j recover σ_true); ⑤ the top level echoes sigma_px_j1/sigma_px_j2/sigma_stride_used, and CA-06 presents the two values and the one taken.'
     _login(client)
     n = 120
     d = _post(client, _body_n(n, _ar1(0.5, n, seed=ERR_SEED)))
     assert d['spectrum_source'] == 'upload'
     rho = d['results'][0]['rho_lag1']
-    assert rho is not None and abs(rho) > 0.2            # 相关支（AR(1) ρ=0.5）
-    assert d['sigma_stride_used'] == 2                   # T-62：相关 ⇒ 取较大者=stride
+    assert rho is not None and abs(rho) > 0.2            # Correlated branch (AR(1) ρ=0.5)
+    assert d['sigma_stride_used'] == 2                   # T-62: correlated ⇒ the larger one taken = stride
     j1, j2 = d['sigma_px_j1'], d['sigma_px_j2']
     assert j1 is not None and j2 is not None
-    assert j1 == pytest.approx(F0, rel=0.05)             # 去偏后回收 σ_true=F0
+    assert j1 == pytest.approx(F0, rel=0.05)             # σ_true=F0 recovered after de-biasing
     assert j2 == pytest.approx(F0, rel=0.05)
-    # 回显值是去偏后的：还原原始估计后 stride 支仍系统性更大（T-62 的管线侧证据）
+    # The echoed values are de-biased: after restoring the original estimates the stride branch is still systematically larger (the pipeline-side evidence of T-62)
     assert j2 * _k_proxy(rho, 2) > j1 * _k_proxy(rho, 1)
     w = next(w for w in d['results'][0]['warnings'] if w['code'] == 'CA-06')
-    assert 'j=1:' in w['message'] and 'j=2:' in w['message'] and '取 j=2' in w['message']
+    assert 'j=1:' in w['message'] and 'j=2:' in w['message'] and 'taking j=2' in w['message']
 
 
 def test_f97_pipeline_white_noise_j1_exemption(client):
-    """T-62 白噪声豁免支（|ρ̂|≤C_RHO_MIN ⇒ 允许 j=1）：stride_used=1，双 j 回显
-    在场且同谱一致。精度回收（<1%）是 400k 点估计量层判据（T-34/T-62 上两例）；
-    n=120 的中位数估计量采样散布 ~15%，本例只判机制与量级。"""
+    'The T-62 white-noise exemption branch (|ρ̂|≤C_RHO_MIN ⇒ j=1 allowed): stride_used=1, the dual-j echo is present and consistent for the same spectrum. Precision recovery (<1%) is a 400k-point estimator-layer criterion (the two cases above, T-34/T-62); the sampling scatter of the median estimator at n=120 is ~15%, so this case judges only the mechanism and the order of magnitude.'
     _login(client)
     rng = np.random.default_rng(ERR_SEED + 1)
     n = 120
@@ -768,54 +698,50 @@ def test_f97_pipeline_white_noise_j1_exemption(client):
     assert d['sigma_stride_used'] == 1
     j1, j2 = d['sigma_px_j1'], d['sigma_px_j2']
     assert j1 is not None and j2 is not None
-    assert abs(j1 - j2) < 0.10 * max(j1, j2)     # 同谱双 j（去偏后）一致
+    assert abs(j1 - j2) < 0.10 * max(j1, j2)     # Dual j for the same spectrum (after de-biasing) agree
     assert j1 == pytest.approx(F0, rel=0.25)
 
 
-# ═══ T-63 / T-64（P1 结构扫描）：F-94 全覆盖契约的 S1 侧 ══════════════════
+# T-63 / T-64 (P1 structure scan): the S1 side of the F-94 full-coverage contract
 
 def test_t63_err_source_scope_word_list_and_pairing(client):
-    """F-94①②（S1 结果行的机械扫描）：err_source{} 值 ⊆ 词表；err_scope{}
-    值 ⊆ {stat, stat+cal}；每个 err_source/err_scope 键都有同名的量值键在场
-    （禁止只出误差列）；非免配对通道的误差键在本次响应中必须有非 null 值。"""
+    'F-94①② (mechanical scan of the S1 result rows): err_source{} values ⊆ the vocabulary; err_scope{} values ⊆ {stat, stat+cal}; every err_source/err_scope key has a same-named quantity-value key present (error-only columns are forbidden); error keys on non-pairing-exempt channels must have non-null values in this response.'
     _login(client)
     d = _post(client, _upload_body(anchor_rows=ANCHOR18))
     assert d['results']
     for row in d['results']:
         es, sc = row['err_source'], row['err_scope']
-        assert set(es) == set(sc)                            # 两映射同键集
+        assert set(es) == set(sc)                            # The two mappings share the same key set
         for k, v in es.items():
             assert v in (ERR_SOURCE_WORDS | {'count', 'metadata', 'none'}), (k, v)
-            assert k in row, f'误差键 {k} 无配对量值键'
+            assert k in row, f"The error key {k} has no paired quantity-value key"
             if v in ERR_SOURCE_WORDS:
-                assert row[k] is not None, (k, v)            # ② 值域键不得缺席
+                assert row[k] is not None, (k, v)            # ② the value-domain keys must not be absent
         for k, v in sc.items():
             assert v in ('stat', 'stat+cal'), (k, v)
-        # 簿记键不得冒充量值通道
+        # Bookkeeping keys must not pass off as quantity-value channels
         for book in ('sigma_method', 'weighting', 'band_mode', 'mag_system'):
             assert book not in es
 
 
 def test_t64_none_is_never_impersonated(client):
-    """F-94③ / TXT-23：err_source[k]='none' ⇒ k_err 是 JSON null（不得 0、
-    空串、NaN）且同处有书面原因警告。"""
+    "F-94③ / TXT-23: err_source[k]='none' ⇒ k_err is JSON null (not 0, an empty string, or NaN) and a written-reason warning is present in the same place."
     _login(client)
     d = _post(client, _upload_body(meta={'flux_unit': 'erg/s/cm^2/Angstrom'}))
     assert d['mode_effective'] == 'direct'
     row = d['results'][0]
     assert row['err_source']['mag_err_cal'] == 'none'
-    assert row['mag_err_cal'] is None                        # 不是 0 / '' / NaN
-    assert any('书面原因' in w.get('message', '') for w in row['warnings'])
-    # NaN 冒充在 JSON 序列化层就不可能成立：响应可无歧义地 json 解析且该键为 null
+    assert row['mag_err_cal'] is None                        # not 0 / '' / NaN
+    assert any('written reason' in w.get('message', '') for w in row['warnings'])
+    # NaN passing off is impossible already at the JSON serialization layer: the response parses unambiguously as json and the key is null
     raw = json.loads(json.dumps(row, allow_nan=False))
     assert raw['mag_err_cal'] is None
 
 
-# ═══ 收口自检：specphot 模块自身不产生对宿主数据的写路径 ══════════════════
+# Close-out self-check: the specphot module itself produces no write path against host data
 
 def test_p1_specphot_source_has_no_write_calls():
-    """代码级哨兵：backend/specphot 源码不得出现 commit/INSERT/UPDATE/DELETE/
-    session.add 等写调用点（RO-1…RO-5 的静态半段；动态半段由 T-47 快照承载）。"""
+    'Code-level sentinel: the backend/specphot source must contain no write call sites such as commit/INSERT/UPDATE/DELETE/ session.add (the static half of RO-1…RO-5; the dynamic half is carried by the T-47 snapshot).'
     pat = re.compile(r"\.(commit|rollback|add|merge|delete)\(|"
                      r"INSERT INTO|UPDATE\s+\w+\s+SET|DELETE FROM")
     root = os.path.join(_REPO_ROOT, 'backend', 'specphot')

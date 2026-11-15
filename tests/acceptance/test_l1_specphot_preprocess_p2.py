@@ -1,27 +1,4 @@
-"""L1: specphot **P2 切片 2c · preprocess 数值半段**（02b §3.14 / §9 P2 行）。
-
-覆盖（T-76 / T-77① / T-80 的纯函数半段；HTTP 半段归 test_l2_specphot_p2c.py）：
-  T-76①  面积守恒：均匀与非均匀 Δλ 两例下 Σ F_i·Δλ_i 在完整块内守恒到 1e-12；
-          被掩像素不参与权重与均值（F-106① 次序：先掩膜后合束）；尾块规则
-          n_rebinned_pixels = ⌊n/k⌋、丢弃 n mod k 个像元（不另立键，可复算）。
-  T-76②  σ 合成：通式与闭式在 w≡1、σ_i≡σ 时逐项相等（1e-12）；ρ=0 ⇒
-          σ_bin=σ/√k；ρ=0.9 ⇒ σ_bin ≥ 1.05·σ/√k（实现成 σ/√k 即判失败）。
-  T-76③  口径可判：不重叠分块的块均值在 ρ=0 输入下相邻块 lag-1 相关为 0
-          （无公共像元）；rebin_gain 只随输入 rho_lag1 变、不随块序变
-          （median 的序不变量）；滑窗 ρ₁=(k−1)/k 口径不得进入 σ_bin。
-  T-76⑤  CA-49 四支逐支触发且互不误伤（③ 与 ① 不并现；ρ=0 独立谱不触 ④）。
-  T-77①  AST 扫描：标识符 display_smoothed 在 backend/specphot 域内只允许以
-          写入位置（赋值目标/字段声明/构造 keyword）出现在 preprocess.py。
-  T-80②  杠杆值：h_ii 与 diag(X(XᵀX)⁻¹Xᵀ) 逐点同值、Σh_ii = p（X 满秩）；
-          在 n_high_leverage > 0 的样本上仍成立（标记不改 X 的行集）。
-  T-80①  CA-48① 可达构造（两端反号摆动 ⇒ 触发；单端小量/同号 ⇒ 不误伤）；
-          降一阶重拟一次 + 建议掩膜段（只建议，不改任何掩膜）。
-  T-80④  CA-48 两支可分辨：② 支（nonpos_frac 且 cond_2 同时超）单独触发；
-          单独超 nonpos_frac ⇒ 不触发；两支同真 ⇒ 一个档、文案列明两支。
-  T-80③  禁词扫描（域 = CA-48 文案与端点相关告警/回显说明的字符串字面量）：
-          IGM / 森林 / 尘埃梯度 / 红侧证据 不得出现（TXT-25 不在域内）。
-纪律：纯函数层，不触 DB / 不发请求；随机列全部显式 seed（20260927）。
-"""
+"L1: specphot's **P2 slice 2c · the preprocess numeric half** (02b §3.14 / §9's P2 row). Coverage (T-76 / T-77① / T-80's pure-function halves; the HTTP halves belong to test_l2_specphot_p2c.py): T-76① area conservation: under both uniform and non-uniform Δλ cases, Σ F_i·Δλ_i is conserved within complete blocks to 1e-12; masked pixels take no part in weights or means (F-106①' order: mask first, then coadd); the tail-block rule n_rebinned_pixels = ⌊n/k⌋ with n mod k elements dropped (no separate key; recomputable). T-76② σ synthesis: the general form and the closed form agree term by term at w≡1, σ_i≡σ (1e-12); ρ=0 ⇒ σ_bin=σ/√k; ρ=0.9 ⇒ σ_bin ≥ 1.05·σ/√k (implementing it as σ/√k counts as failure). T-76③ convention decidability: non-overlapping blocks' means have zero adjacent-block lag-1 correlation under ρ=0 inputs (no shared pixels); rebin_gain varies only with the input rho_lag1, never with block order (the median's order invariance); the sliding-window ρ₁=(k−1)/k convention must never enter σ_bin. T-76⑤: CA-49's four branches trigger one by one without cross-firing (③ and ① never co-occur; a ρ=0 independent spectrum does not trigger ④). T-77① AST scan: within the backend/specphot domain the identifier display_smoothed may appear only at write sites (assignment targets/field declarations/constructor keywords) in preprocess.py. T-80② leverage: h_ii matches diag(X(XᵀX)⁻¹Xᵀ) point by point with Σh_ii = p (X full rank); still holds on samples with n_high_leverage > 0 (marking never changes X's row set). T-80① CA-48①' reachable construction (opposite-signed wobble at both ends ⇒ triggered; small single-end/same-signed ⇒ no false fire); one lower-order refit + suggested mask segments (suggestions only, no mask changed). T-80④ CA-48's two branches distinguishable: ② (nonpos_frac and cond_2 both over) triggers alone; nonpos_frac alone ⇒ no trigger; both true ⇒ one tier with the copy naming both. T-80③ the forbidden-word scan (domain = the string literals of CA-48's copy and endpoint-related warnings/echo notes): IGM / forest / dust gradients / red-side evidence must never appear (TXT-25 is outside the domain). Discipline: the pure-function layer touches no DB and sends no requests; all random columns carry explicit seeds (20260927)."
 import ast
 import math
 import os
@@ -46,7 +23,7 @@ def _rng():
     return np.random.Generator(np.random.PCG64(SEED))
 
 
-# ─── T-76①：面积守恒（均匀 / 非均匀 / 掩膜排除 / 尾块） ────────────────────
+# T-76①: area conservation (uniform / non-uniform / mask exclusion / tail block)
 
 def _conservation_check(lam, flux, mask_bool, k):
     blocks, meta = pre.rebin_blocks(lam, mask_bool, k)
@@ -62,49 +39,49 @@ def _conservation_check(lam, flux, mask_bool, k):
 
 
 def test_t76_1_area_conservation_uniform_and_nonuniform():
-    for n in (40, 61):                       # 61 ⇒ 尾块：k=2/4/8 时 n%k≠0
-        lam = 4000.0 + 2.5 * np.arange(n)                     # 均匀
+    for n in (40, 61):                       # 61 ⇒ a tail block: for k=2/4/8, n%k≠0
+        lam = 4000.0 + 2.5 * np.arange(n)                     # Uniform
         rng = _rng()
         flux = 1e-14 * (1.0 + 0.3 * np.sin(np.arange(n) * 0.7) + 0.05 * rng.standard_normal(n))
         for k in C_PREPROCESS_FACTORS:
             if k == 1:
                 continue
             _conservation_check(lam, flux, np.zeros(n, bool), k)
-        # 非均匀 Δλ（V-9 聚合后的原生网格）：w_i = Δλ_i 加权
+        # Non-uniform Δλ (the native grid after V-9 aggregation): w_i = Δλ_i weighting
         lam_nu = 4000.0 + np.cumsum(1.0 + rng.random(n) * 4.0)
         for k in (2, 3, 4, 8):
             _conservation_check(lam_nu, flux, np.zeros(n, bool), k)
 
 
 def test_t76_1_tail_block_rule_and_recount():
-    """n%k≠0 ⇒ 丢尾块：n_rebinned_pixels=⌊n/k⌋；被丢像元数可复算（不另立键）。"""
+    'n%k≠0 ⇒ drop the tail block: n_rebinned_pixels=⌊n/k⌋; the dropped pixel count is recomputable (no separate key invented).'
     n = 61
     lam = 4000.0 + 2.5 * np.arange(n)
     flux = np.full(n, 1e-14)
     blocks, meta = pre.rebin_blocks(lam, np.zeros(n, bool), 4)
     assert meta['n_blocks'] == 15 and meta['n_dropped'] == 1
     assert len(blocks) == 15
-    assert [int(i) for i in blocks[-1][0]] == [56, 57, 58, 59]   # 第 60 号像元被丢
+    assert [int(i) for i in blocks[-1][0]] == [56, 57, 58, 59]   # Pixel no. 60 is dropped
 
 
 def test_t76_1_masked_pixel_excluded_from_block():
-    """被掩像素不参与块均值（+100σ 尖峰在掩膜内 ⇒ 块值不含它，F-106①）。"""
+    'Masked pixels do not join the block mean (a +100σ spike inside the mask ⇒ the block value excludes it, F-106①).'
     n, k = 40, 4
     lam = 4000.0 + 2.5 * np.arange(n)
     base = 1e-14 * (1.0 + 0.3 * np.sin(np.arange(n) * 0.7))
     spike = base.copy()
-    spike[9] = base[9] + 100.0 * 1e-14                 # 落在第 2 块（idx 8..11）
+    spike[9] = base[9] + 100.0 * 1e-14                 # Falls in block 2 (idx 8..11)
     mask = np.zeros(n, bool)
     mask[9] = True
     blocks, _m = pre.rebin_blocks(lam, mask, k)
     v_spike_masked = pre.combine_blocks(spike, blocks)
     v_base = pre.combine_blocks(base, blocks)
-    assert v_spike_masked[2] == v_base[2]              # 掩膜内尖峰完全不进块值（idx 8..11）
+    assert v_spike_masked[2] == v_base[2]              # The in-mask spike does not enter the block value at all (idx 8..11)
     assert v_spike_masked[2] != pre.combine_blocks(spike, pre.rebin_blocks(
-        lam, np.zeros(n, bool), k)[0])[2]              # 未掩时则必然进
+        lam, np.zeros(n, bool), k)[0])[2]              # Unmasked, it would necessarily enter
 
 
-# ─── T-76②：σ 合成通式 ⇄ 闭式 ────────────────────────────────────────────
+# T-76②: the σ combination general formula ⇄ closed form
 
 def test_t76_2_closed_form_is_special_case_of_general():
     for k in C_PREPROCESS_FACTORS:
@@ -120,15 +97,13 @@ def test_t76_2_limits_rho_zero_and_high():
     k = 4
     assert abs(pre.sigma_bin_closed(k, 0.1, 0.0) - 0.1 / math.sqrt(k)) <= 1e-12
     rho_hi = pre.sigma_bin_closed(k, 0.1, 0.9)
-    assert rho_hi >= 1.05 * 0.1 / math.sqrt(k)         # 离开独立情形的下界护栏
-    # ρ→1 ⇒ σ_bin→σ（无收益）
+    assert rho_hi >= 1.05 * 0.1 / math.sqrt(k)         # The lower-bound guardrail when leaving the independent case
+    # ρ→1 ⇒ σ_bin→σ (no benefit)
     assert pre.sigma_bin_closed(k, 0.1, 0.999999) < 0.1
 
 
 def test_t76_3_nonoverlap_blocks_no_lag1_and_gain_order_invariant():
-    """不重叠分块在 ρ=0 输入下相邻块 lag-1 相关为 0（无公共像元）；滑窗
-    ρ₁=(k−1)/k 口径只在 F-109 显示平滑，不得给 σ_bin 赋值（白噪声下
-    σ_bin(k)=σ/√k 即为反证：滑窗口径会给出 σ·√((k+1)/k)≠σ/√k 之类偏大值）。"""
+    "With ρ=0 input, non-overlapping blocks have zero lag-1 correlation between adjacent blocks (no shared pixels); the sliding-window ρ₁=(k−1)/k convention belongs only to F-109's display smoothing and must not be assigned to σ_bin (under white noise σ_bin(k)=σ/√k is the counterproof: the sliding-window convention would give inflated values such as σ·√((k+1)/k)≠σ/√k)."
     rng = _rng()
     n, k = 800, 2
     lam = 4000.0 + 2.5 * np.arange(n)
@@ -136,8 +111,8 @@ def test_t76_3_nonoverlap_blocks_no_lag1_and_gain_order_invariant():
     blocks, _m = pre.rebin_blocks(lam, np.zeros(n, bool), k)
     v = pre.combine_blocks(flux, blocks)
     c = float(np.corrcoef(v[:-1], v[1:])[0, 1])
-    assert abs(c) < 0.2, c                              # 200 块的白噪声均值序列
-    # rebin_gain 只随输入 rho_lag1 变、不随块序变：median 的序不变量
+    assert abs(c) < 0.2, c                              # A 200-block white-noise mean sequence
+    # rebin_gain changes only with the input rho_lag1, not with the block order: median's order invariance
     sig = np.full(n, 0.05)
     r1 = pre.rebin_stage(lam, flux, sig, np.zeros(n, bool), 4, 0.9)
     blocks_rev = list(reversed(r1['blocks']))
@@ -149,7 +124,7 @@ def test_t76_3_nonoverlap_blocks_no_lag1_and_gain_order_invariant():
     assert abs(num / den_rev - num / den_fwd) <= 1e-12 * max(1.0, num / den_fwd)
 
 
-# ─── T-76⑤：CA-49 四支逐支触发、互不误伤 ─────────────────────────────────
+# T-76⑤: CA-49's four branches each triggering on their own, none misfiring into another
 
 def test_t76_5_ca49_four_branches_distinct():
     reasons = set()
@@ -157,28 +132,27 @@ def test_t76_5_ca49_four_branches_distinct():
     w = pre.ca49_warnings(2, 1.026, None, True)
     reasons |= {x['reason'] for x in w}
     assert [x['reason'] for x in w] == ['rebin_gain_low']
-    # ② 抽后 px_per_fwhm_after < C_CURVE_PX_PER_FWHM_MIN（8）
+    # ② after thinning, px_per_fwhm_after < C_CURVE_PX_PER_FWHM_MIN (8)
     assert pre.px_per_fwhm_after(6000.0, 1500.0) == pytest.approx(4.0)
     assert pre.px_per_fwhm_after(None, 1500.0) is None       # r_source='none'
-    w = pre.ca49_warnings(2, 1.2, 3.0, True)            # 1.15<1.2<1.1·√2 ⇒ 只 ②
+    w = pre.ca49_warnings(2, 1.2, 3.0, True)            # 1.15<1.2<1.1·√2 ⇒ only ②
     reasons |= {x['reason'] for x in w}
     assert [x['reason'] for x in w] == ['px_per_fwhm_after_low']
-    # ③ rho 未回显 ⇒ rebin_gain=null，且 ① 不得同时报（T-76⑤）
+    # ③ rho not echoed ⇒ rebin_gain=null, and ① must not be reported at the same time (T-76⑤)
     w = pre.ca49_warnings(2, None, None, False)
     reasons |= {x['reason'] for x in w}
     assert [x['reason'] for x in w] == ['rebin_gain_no_rho']
-    # ④ gain > 1.1·√k（T-76⑤：ρ=−0.9、k=8 ⇒ 9.53）；ρ=0 独立谱（gain=√k）不触 ④
+    # ④ gain > 1.1·√k (T-76⑤: ρ=−0.9, k=8 ⇒ 9.53); a ρ=0 independent spectrum (gain=√k) does not trigger ④
     w = pre.ca49_warnings(8, 9.53, None, True)
     reasons |= {x['reason'] for x in w}
     assert [x['reason'] for x in w] == ['rebin_gain_over_independent']
     w = pre.ca49_warnings(8, math.sqrt(8), None, True)
-    assert w == []                                      # 余量 1.1 ⇒ 不触发
-    assert len(reasons) == 4                            # 四支文案各自可辨
+    assert w == []                                      # The 1.1 margin ⇒ no trigger
+    assert len(reasons) == 4                            # The four branches' copy mutually distinguishable
 
 
 def test_t76_5_rho_echo_domain():
-    """ρ 回显域（实现登记）：None 或 0≤r≤C_RHO_MIN ⇒ 未回显（gain=null）；
-    负 r 恒回显（CA-49④ 必须可达，F-108③ 定义域允许为负）。"""
+    "The ρ echo domain (implementation registration): None or 0≤r≤C_RHO_MIN ⇒ not echoed (gain=null); negative r is always echoed (CA-49④ must be reachable; F-108③'s domain allows negatives)."
     assert pre.rho_effective(None) == (0.0, False)
     assert pre.rho_effective(0.05) == (0.0, False)
     assert pre.rho_effective(-0.9) == (-0.9, True)
@@ -190,7 +164,7 @@ def test_t76_5_rho_echo_domain():
     assert r['echo']['rebin_gain'] is None and r['rho_echoed'] is False
 
 
-# ─── T-77①：display_smoothed 的 AST 结构隔离 ─────────────────────────────
+# T-77①: display_smoothed's AST structural isolation
 
 def _ast_files():
     return [os.path.join(SPEC_DIR, f) for f in sorted(os.listdir(SPEC_DIR))
@@ -204,17 +178,16 @@ def test_t77_1_display_smoothed_write_only_in_preprocess():
         for node in ast.walk(tree):
             if isinstance(node, ast.Name) and node.id == 'display_smoothed':
                 assert isinstance(node.ctx, (ast.Store,)), (
-                    path, node.lineno, 'display_smoothed 被读取（F-109① 违反）')
+                    path, node.lineno, 'display_smoothed being read (an F-109① violation)')
                 assert path.endswith('preprocess.py'), (
-                    path, node.lineno, '写入位置只在 preprocess.py')
+                    path, node.lineno, 'The write location only in preprocess.py')
             if isinstance(node, ast.keyword) and node.arg == 'display_smoothed':
                 assert path.endswith('preprocess.py'), (
-                    path, node.lineno, '构造 keyword 只在 preprocess.py 的产出点')
+                    path, node.lineno, "The keyword construction only at preprocess.py's production point")
 
 
 def test_t77_1_display_smoothed_never_enters_numeric_path():
-    """结构位的行为面：smooth 开 ⇒ display_smoothed 非空且 fit_array 不动；
-    smooth 不进 preprocess_hash（键集单载体在 §4.2 行）。"""
+    "The structural slot's behavior surface: smooth on ⇒ display_smoothed non-empty and fit_array untouched; smooth does not enter preprocess_hash (the key set's single carrier is on the §4.2 row)."
     lam = 4000.0 + 2.5 * np.arange(40)
     ls = {'lam_aa': list(lam), 'flux_err': None}
     flux = 1e-14 * (1.0 + 0.3 * np.sin(np.arange(40) * 0.7))
@@ -222,16 +195,16 @@ def test_t77_1_display_smoothed_never_enters_numeric_path():
     off = pre.build_spectrum(ls, flux, masks)
     on = pre.build_spectrum(ls, flux, masks, smooth_px=3)
     assert off.display_smoothed is None and on.display_smoothed is not None
-    assert np.array_equal(off.fit_array, on.fit_array)      # 数值通路逐点不动
+    assert np.array_equal(off.fit_array, on.fit_array)      # The numeric pathway untouched point by point
     assert np.array_equal(on.fit_array, flux)
     sm = on.display_smoothed
-    assert sm[20] == pytest.approx(float(np.mean(flux[19:22])))   # 全宽 3 箱式
-    # 平滑不进哈希：同一编码两次（开/关平滑）得同一串
+    assert sm[20] == pytest.approx(float(np.mean(flux[19:22])))   # Full-width 3-bin
+    # Smoothing does not enter the hash: the same content encoded twice (smoothing on/off) yields the same string
     assert pre.preprocess_hash('mh', 1, 'ok', False, 'sh') == \
         pre.preprocess_hash('mh', 1, 'ok', False, 'sh')
 
 
-# ─── T-80②：杠杆值 ───────────────────────────────────────────────────────
+# T-80②: leverage values
 
 def _poly_env(n=120, order=3):
     lam = np.linspace(5000.0, 6000.0, n)
@@ -245,17 +218,17 @@ def _poly_env(n=120, order=3):
 def test_t80_2_h_diag_matches_pinv_and_sum_p():
     lam, flux, sigma, L = _poly_env()
     h, X = CT.poly_leverage(lam, 3, sigma, L)
-    H = X @ np.linalg.inv(X.T @ X) @ X.T                 # diag(X(XᵀX)⁻¹Xᵀ) 复算
+    H = X @ np.linalg.inv(X.T @ X) @ X.T                 # diag(X(XᵀX)⁻¹Xᵀ) recomputed
     assert np.allclose(h, np.diag(H), rtol=0, atol=1e-10)
     p = X.shape[1]
-    assert abs(float(np.sum(h)) - p) <= 1e-9 * p         # X 满秩 ⇒ Σh_ii = p
+    assert abs(float(np.sum(h)) - p) <= 1e-9 * p         # X full rank ⇒ Σh_ii = p
 
 
 def test_t80_2_sum_p_with_high_leverage_rows_marked():
-    """n_high_leverage > 0 的样本上 Σh_ii = p 仍成立（只标记不剔除）。"""
+    'On samples with n_high_leverage > 0, Σh_ii = p still holds (marked only, never removed).'
     lam, flux, sigma, L = _poly_env(n=160)
     sigma = sigma.copy()
-    sigma[70:74] = 1e-19                                 # 极小 σ ⇒ 该行高杠杆
+    sigma[70:74] = 1e-19                                 # A very small σ ⇒ that row is high-leverage
     fit = CT.fit_poly(lam, flux, sigma, order=3)
     gate = fit['baseline_gate']
     assert gate['n_high_leverage'] > 0
@@ -266,11 +239,10 @@ def test_t80_2_sum_p_with_high_leverage_rows_marked():
     assert int(np.count_nonzero(h > thr)) == gate['n_high_leverage']
 
 
-# ─── T-80①④：CA-48 触发、降阶重拟、建议掩膜、两支分辨 ─────────────────────
+# T-80①④: CA-48's trigger, the order-reduced refit, the suggested mask, and the two branches' discrimination
 
 def _edge_upturn_flux(n=250, blue=-1.0, red=1.0, frac_mult=1.5):
-    """两端反号翘起（各 ~1.0·median|F|，窗口 1.5×C_EDGE_WIN_FRAC 的半跨度）。
-    可达构造（T-80①）：两端窗口的中位残差反号且量级足 ⇒ spread > 0.25。"""
+    "Both ends curling up with opposite signs (each ~1.0·median|F|, the half-span of the 1.5×C_EDGE_WIN_FRAC window). Reachable construction (T-80①): the two end windows' median residuals opposite in sign and of sufficient magnitude ⇒ spread > 0.25."
     u = np.linspace(-1.0, 1.0, n)
     f = np.ones(n)
     f[u <= -1.0 + frac_mult * C_EDGE_WIN_FRAC] = 1.0 + blue
@@ -288,15 +260,15 @@ def test_t80_1_ca48_edge_upturn_triggers_and_downgrade_suggests():
     assert gate['baseline_edge_spread'] is not None \
         and gate['baseline_edge_spread'] > C_EDGE_SPREAD_MAX
     ca48 = [w for w in fit['warnings'] if w['code'] == 'CA-48']
-    assert len(ca48) == 1 and '两端基线不可信' in ca48[0]['message']
-    assert gate['edge_spread_after_downgrade'] is not None    # 降一阶重拟已做
-    assert gate['edge_spread_after_downgrade'] > C_EDGE_SPREAD_MAX  # 仍超
-    assert len(gate['suggested_edge_ranges']) == 2            # 蓝/红端各一段
+    assert len(ca48) == 1 and "end baselines are untrustworthy" in ca48[0]['message']
+    assert gate['edge_spread_after_downgrade'] is not None    # The one-order-down refit has been done
+    assert gate['edge_spread_after_downgrade'] > C_EDGE_SPREAD_MAX  # Still over
+    assert len(gate['suggested_edge_ranges']) == 2            # One segment each at the blue/red ends
     assert all(seg[0] < seg[1] for seg in gate['suggested_edge_ranges'])
 
 
 def test_t80_1_ca48_not_triggered_by_single_small_end():
-    """单端 0.15 或两端同号小量 ⇒ 不得触发（T-80① 的"不误伤"另一半）。"""
+    'A single end at 0.15, or both ends small and same-signed ⇒ must not trigger (the no-false-hit half of T-80①).'
     n = 250
     lam = np.linspace(5000.0, 6000.0, n)
     for blue, red in ((-0.15, 0.0), (0.0, 0.0), (0.15, 0.15)):
@@ -314,14 +286,10 @@ def test_t80_1_ca48_not_triggered_by_single_small_end():
 
 
 def test_t80_4_ca48_branch2_only():
-    """② 支单独触发：nonpos_frac > C_NONPOS_FRAC_MAX 且 cond_2（请求阶数、
-    降阶前）> C_COND_MAX，而 baseline_edge_spread 未超阈 ⇒ 只出②支。
-    构造：λ 只取 3 个不同值（各重复 20 次）⇒ 3 阶设计阵恰好秩亏
-    （cond_2=∞ > C_COND_MAX），F-62③ 降到 2 阶后满秩可解；流量平坦 ⇒ 端点
-    残差恒 0，① 支不命中。"""
+    'Branch ② triggering alone: nonpos_frac > C_NONPOS_FRAC_MAX and cond_2 (requested order, before reduction) > C_COND_MAX, while baseline_edge_spread is not over threshold ⇒ only branch ② is emitted. Construction: λ takes only 3 distinct values (each repeated 20 times) ⇒ the order-3 design matrix is exactly rank-deficient (cond_2=∞ > C_COND_MAX), solvable after F-62③ reduces to order 2; the flux is flat ⇒ the endpoint residuals are constantly 0 and branch ① does not hit.'
     n_per = 20
     lam = np.repeat([5000.0, 5500.0, 6000.0], n_per)
-    flux = np.full(3 * n_per, 1e-14)                     # 平坦、全正（V-6 不拒算）
+    flux = np.full(3 * n_per, 1e-14)                     # Flat, all positive (V-6 does not refuse to compute)
     sigma = np.full(3 * n_per, 1e-15)
     fit = CT.fit_poly(lam, flux, sigma, order=3, nonpos_frac=0.5)
     gate = fit['baseline_gate']
@@ -331,7 +299,7 @@ def test_t80_4_ca48_branch2_only():
     assert len(ca48) == 1
     msg = ca48[0]['message']
     assert '②' in msg and 'nonpos_frac' in msg and 'cond_2' in msg
-    assert '①' not in msg                                # ① 支未命中（不并列）
+    assert '①' not in msg                                # Branch ① does not hit (no tie)
 
 
 def test_t80_4_nonpos_alone_does_not_trigger_ca48():
@@ -342,20 +310,15 @@ def test_t80_4_nonpos_alone_does_not_trigger_ca48():
 
 
 def test_t80_4_both_branches_one_entry_two_texts():
-    """两支同真 ⇒ 一个 CA-48 档、文案列明两支（闭合触发集，T-80④）。
-
-    构造：3 个核心波长（各重复 20 次，σ=1e-15）⇒ 3 阶设计阵秩亏
-    （cond_2=∞ > C_COND_MAX，降阶后可解）+ 两端密集行（σ=1e-6，权重低 9 个
-    量级 ⇒ 不救秩，但残差诊断按行均匀计）蓝端压低 ⇒ spread > 0.25。
-    nonpos_frac=0.5（API 层传入的 V-6 口径）⇒ ② 支同时命中。"""
+    'Both branches true ⇒ one CA-48 tier, with the copy naming both branches (the closed trigger set, T-80④). Construction: 3 core wavelengths (each repeated 20 times, σ=1e-15) ⇒ the order-3 design matrix is rank-deficient (cond_2=∞ > C_COND_MAX, solvable after order reduction) + dense rows at both ends (σ=1e-6, weights 9 orders of magnitude lower ⇒ they do not rescue the rank, but the residual diagnostics count rows uniformly) pressing the blue end down ⇒ spread > 0.25. nonpos_frac=0.5 (the V-6 convention passed in at the API layer) ⇒ branch ② hits at the same time.'
     n_per = 20
     dense_lo = np.linspace(5004.0, 5040.0, 30)
     dense_hi = np.linspace(5960.0, 5996.0, 30)
     lam = np.concatenate([np.repeat([5000.0, 5500.0, 6000.0], n_per),
                           dense_lo, dense_hi])
     flux = np.concatenate([np.full(n_per, 1e-14), np.full(n_per, 1e-14),
-                           np.full(n_per, 1e-14),            # 核心三点：拟合精确过
-                           np.full(30, 0.6e-14),             # 蓝端密集行压低
+                           np.full(n_per, 1e-14),            # The three core points: the fit passes through exactly
+                           np.full(30, 0.6e-14),             # The blue end's dense rows press it down
                            np.full(30, 1.0e-14)])
     sigma = np.concatenate([np.full(3 * n_per, 1e-15),
                             np.full(30, 1e-6), np.full(30, 1e-6)])
@@ -363,23 +326,22 @@ def test_t80_4_both_branches_one_entry_two_texts():
     ca48 = [w for w in fit['warnings'] if w['code'] == 'CA-48']
     assert len(ca48) == 1
     msg = ca48[0]['message']
-    assert '①' in msg and '②' in msg                    # 一个档、两支都列明
+    assert '①' in msg and '②' in msg                    # One tier, both branches named
 
 
-# ─── T-80③：CA-48 文案禁词（扫描域 = 文案键，非整文件裸文本） ─────────────
+# T-80③: CA-48's forbidden copy words (the scan domain = the copy keys, not the whole file's bare text)
 
-FORBIDDEN = ('IGM', '森林', '尘埃梯度', '红侧证据')
-# 扫描域（T-80③）：CA-48 自身文案、baseline_edge_spread / n_high_leverage /
-# 建议掩膜段的告警与诊断条目里的字符串字面量 —— 以"含端点闸门锚词"的字面量
-# 定位（域外的常驻说明如 TXT-25 不在域内，T-71 反而要求它在场）。
-_ANCHORS = ('CA-48', 'baseline_edge_spread', 'n_high_leverage', '建议掩膜段',
-            '低可靠', '两端基线不可信', '端点')
+FORBIDDEN = ('IGM', 'Forest', 'Dust gradient', 'Red-side evidence')
+# The scan domain (T-80③): CA-48's own copy, and the string literals in the baseline_edge_spread / n_high_leverage /
+# suggested-mask segment's warnings and diagnostics entries — located via the literals that "contain the endpoint-gate anchor words"
+# (out-of-domain standing notes such as TXT-25 are not in the domain; T-71 instead requires their presence).
+_ANCHORS = ('CA-48', 'baseline_edge_spread', 'n_high_leverage', 'The suggested mask segment',
+            'Low reliability', "Both ends' baselines untrustworthy", 'Endpoints')
 
 
 def test_t80_3_forbidden_words_absent_from_ca48_copy_domain():
     def _docstring_nodes(tree):
-        """文档字符串节点（引用禁词表本身的知识声明，不在 T-80③ 的文案域内——
-        扫描域 = CA-48 自身文案与端点相关的告警/回显说明，T-80③ 原文）。"""
+        "Docstring nodes (knowledge statements citing the forbidden-word list itself, not within T-80③'s copy domain — the scan domain = CA-48's own copy and the endpoint-related warnings/echo notes, per T-80③'s original text)."
         out = set()
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
@@ -401,7 +363,7 @@ def test_t80_3_forbidden_words_absent_from_ca48_copy_domain():
                 if any(a in text for a in _ANCHORS):
                     for w in FORBIDDEN:
                         assert w not in text, (name, node.lineno, w)
-    # 运行时面：CA-48 实际触发的文案同样无禁词
+    # The runtime surface: the copy CA-48 actually triggers likewise contains no forbidden words
     n = 250
     lam = np.linspace(5000.0, 6000.0, n)
     flux = 1e-14 * _edge_upturn_flux(n)
@@ -412,7 +374,7 @@ def test_t80_3_forbidden_words_absent_from_ca48_copy_domain():
                 assert word not in w['message']
 
 
-# ─── 恒等态哨兵（P2 代码落地不得改变恒等态算术，T-75① 的纯函数面） ────────
+# The identity-state sentinel (the P2 code landing must not change the identity-state arithmetic; T-75①'s pure-function surface)
 
 def test_identity_path_factor1_untouched():
     lam = 4000.0 + 2.5 * np.arange(40)
@@ -420,9 +382,9 @@ def test_identity_path_factor1_untouched():
     masks = {'mask_bool': np.zeros(40, bool)}
     ls = {'lam_aa': list(lam), 'flux_err': None}
     ps = pre.build_spectrum(ls, flux, masks)
-    assert np.array_equal(ps.fit_array, flux)             # fit_array = 原谱
+    assert np.array_equal(ps.fit_array, flux)             # fit_array = the original spectrum
     assert ps.factor == 1 and ps.display_smoothed is None
-    # validate_request：恒等输入四元组与 P1b 逐字节同型（factor 为 int）
+    # validate_request: the identity-input quadruple is byte-for-byte the same shape as P1b's (factor as int)
     assert pre.validate_request({}) == (1, [], 0, 'auto')
     with pytest.raises(Exception):
         pre.validate_request({'factor': 5})

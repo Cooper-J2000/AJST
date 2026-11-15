@@ -1,18 +1,4 @@
-"""拟合引擎基类与注册表。
-
-每个引擎提供：
-  name / label            — 标识与展示名
-  config_schema()         — 返回给前端的模型选项 + 先验模板 + 采样参数默认值（JSON 可序列化）
-  validate_config(config) — 校验配置合法性，返回错误信息列表（空列表 = 合法）
-  run(config, data, workdir, log, cancel_event=None) -> dict
-      config  : 用户提交的拟合配置
-      data    : prepare_data() 的输出（红移 + 各波段 CGS 前 mJy 数据）
-      workdir : 本任务的工作目录（产物文件均落在此）
-      log     : 日志回调，log(msg) 追加一行到 run.log
-      cancel_event : 可选 threading.Event，用户中断标志；置位时引擎应尽快
-                抛 McmcInterrupted（详见 vegas_unified 实现）
-      返回    : {params: {名: {v, err}}, chi2, dof, bic, aic, n_steps, runtime_s}
-"""
+"The fitting-engine base class and registry. Each engine provides: name / label — the identifier and display name. config_schema() — the model options + prior templates + sampling-parameter defaults returned to the frontend (JSON-serializable). validate_config(config) — validates the configuration's validity, returning a list of error messages (an empty list = valid). run(config, data, workdir, log, cancel_event=None) -> dict. config : the user-submitted fitting configuration. data : prepare_data()'s output (redshift + per-band CGS-front mJy data). workdir : this job's working directory (all products land here). log : the log callback; log(msg) appends one line to run.log. cancel_event : an optional threading.Event, the user-interrupt flag; when set, the engine should raise McmcInterrupted as soon as possible (see vegas_unified's implementation). Returns : {params: {name: {v, err}}, chi2, dof, bic, aic, n_steps, runtime_s}."
 
 _ENGINES = {}
 
@@ -25,11 +11,11 @@ class BaseEngine:
         raise NotImplementedError
 
     def validate_config(self, config):
-        """返回错误信息列表；空列表表示配置合法。默认不校验。"""
+        'Return the list of error messages; an empty list means the configuration is valid. No validation by default.'
         return []
 
     def model_label(self, config):
-        """返回完整的 fitting_results.model_name；None = 用默认的 jet-medium 命名"""
+        'Return the full fitting_results.model_name; None = use the default jet-medium naming'
         return None
 
     def run(self, config, data, workdir, log=None, cancel_event=None):
@@ -37,10 +23,10 @@ class BaseEngine:
 
 
 def register(engine_cls):
-    """注册引擎类（实例化后放入注册表）；同名重复注册直接报错而非静默覆盖"""
+    'Register an engine class (instantiated into the registry); duplicate registration under the same name raises instead of silently overwriting'
     eng = engine_cls()
     if eng.name in _ENGINES:
-        raise ValueError(f'拟合引擎重复注册: {eng.name}')
+        raise ValueError(f"Duplicate fitting engine registration: {eng.name}")
     _ENGINES[eng.name] = eng
     return engine_cls
 

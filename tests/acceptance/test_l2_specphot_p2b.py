@@ -1,25 +1,4 @@
-"""L2: specphot P2 切片 2b —— API-3（POST /continuum）+ 宿主消光三态 + model 定标。
-
-覆盖（02 §3.8 / §3.3 / §5.2.2 / §4.2 / F-87…F-90）：
-  Q-13/Q-14/Q-15/Q-32/Q-33/Q-35  API-3 请求校验拒绝族（400/501 显式 jsonify，禁 500）
-  F-87 三态        off（A_V≡0，n_par 少一）/ fit（A_V 自由 + ebv_display 只显示）/
-                   prescribe（ebv 必填、A_V 钉死不进自由参数表、CA-43、n_par 少一）
-  T-55             A_V↔E(B−V) 往返一致性：fit 反算 E(B−V) ⇒ prescribe 回填 ⇒
-                   曲线 B 的改正因子与模型尘埃因子逐点互为倒数（相对偏差 < 1e-9）。
-                   law×z 全组合 5×2=10 例**裁为 3 例**（smc 固定 R_V 线性律 × z=0.5、
-                   mw P92 宽域 × z=0（无红移观测系等效分支）、mw_f99 参数化 R_V 传律
-                   × z=1.2）——三种律形态（固定标称/宽域/传参）与三种 z 分支已全覆盖。
-  T-56             host_ext_basis 七键全必填；rv_source 两值（lmc 3.16 vs 3.41，
-                   宿主 laws.py 实测）
-  T-57             派生件零写入：prescribe 全过程后 catadata/ 与 backend/ 文件集 +
-                   mtime、DB 三表 COUNT/max(id) 逐项不变（与 T-47 同一快照口径）
-  T-58             off/fit 带 ebv ⇒ 只回显 ebv_ignored=true，其余逐字节相同；
-                   prescribe 与 fit 的 n_par 恰差 1（消光因子恰出现一次）
-  §3.3 model 行    photometry mode='model'：use_model 模型曲线代替观测谱——
-                   平模型（β=0，A=1 mJy）解析解 f_mjy≡A、m_AB≡C_AB_MJY_ZERO；
-                   与 direct 模式对同一模型曲线谱的合成值恒等；auto 落 model 生效
-不写库；上传件不落盘（T-57 快照承载）。
-"""
+"L2: specphot P2 slice 2b — API-3 (POST /continuum) + the host extinction's three states + model calibration. Coverage (02 §3.8 / §3.3 / §5.2.2 / §4.2 / F-87…F-90): Q-13/Q-14/Q-15/Q-32/Q-33/Q-35: API-3's request-validation refusal family (400/501 explicit jsonify, never 500). F-87's three states: off (A_V≡0, n_par one fewer) / fit (A_V free + ebv_display display-only) / prescribe (ebv required, A_V pinned out of the free-parameter table, CA-43, n_par one fewer). T-55: A_V↔E(B−V) round-trip consistency: fit back-computes E(B−V) ⇒ prescribe backfills it ⇒ curve B's correction factor and the model's dust factor are point-wise reciprocals (relative deviation < 1e-9). The law×z full combination of 5×2=10 cases is **trimmed to 3** (smc's fixed-R_V linear law × z=0.5, mw's P92 wide domain × z=0 (the no-redshift observer-frame-equivalent branch), and mw_f99's parameterized R_V passed into the law × z=1.2) — the three law forms (fixed nominal/wide domain/parameterized) and the three z branches are fully covered. T-56: host_ext_basis's seven keys all required; rv_source's two values (lmc 3.16 vs 3.41, the host laws.py's measured values). T-57: derived artifacts write nothing: after the whole prescribe process, catadata/ and backend/'s file sets + mtimes and the DB's three tables' COUNT/max(id) unchanged item by item (the same snapshot convention as T-47). T-58: off/fit carrying ebv ⇒ only ebv_ignored=true echoed, everything else byte-identical; prescribe and fit's n_par differ by exactly 1 (the extinction factor appearing exactly once). §3.3's model row: photometry with mode='model' replaces the observed spectrum with the use_model model curve — a flat model (β=0, A=1 mJy) has the analytic solution f_mjy≡A, m_AB≡C_AB_MJY_ZERO; identical to direct mode's synthetic values for the same model-curve spectrum; effective when auto falls to model. No database writes; uploads never written to disk (carried by T-57's snapshot)."
 import json
 import os
 import re
@@ -35,7 +14,7 @@ from specphot.continuum import MODEL_SPECS, NU0_DEFAULT, av_ebv
 from sedfit import laws as host_laws
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(_REPO_ROOT, 'backend'))   # sedfit/specphot 导入口径
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'backend'))   # sedfit/specphot import convention
 
 
 @pytest.fixture(scope='module')
@@ -62,14 +41,14 @@ def _clear_cache():
         _result_cache.clear()
 
 
-# ─── 合成谱：真值幂律 + 宿主尘埃（law/Av 已知），噪声为零 ⇒ 拟合可解析核验 ──
+# Synthetic spectrum: true-value power law + host dust (law/Av known), zero noise ⇒ the fit can be verified analytically
 A_TRUE, BETA_TRUE, AV_TRUE = 1.0, 1.0, 0.8
 Z_TRUE = 0.5
 LAMS = [4000.0 + 67.8 * i for i in range(60)]                  # 60 px，3994–8062 Å
 
 
 def _spec_body(law='smc', z=Z_TRUE, rv=None, with_err=True):
-    """Fλ cgs 上传数组：Fν[mJy] = A·(ν/ν0)^-β·10^{-0.4·A_V·law(λ_rest)}。"""
+    'Fλ cgs upload array: Fν[mJy] = A·(ν/ν0)^-β·10^{-0.4·A_V·law(λ_rest)}.'
     lam = np.asarray(LAMS)
     nu = C_AA_PER_S / lam
     flam = A_TRUE * (nu / NU0_DEFAULT) ** (-BETA_TRUE)
@@ -95,22 +74,22 @@ def _post_cont(client, body):
     return _json(r)
 
 
-# ─── 1. 请求校验拒绝族（Q-13/14/15/32/33/35 + Q-23） ─────────────────────
+# 1. Request-validation rejection family (Q-13/14/15/32/33/35 + Q-23)
 
 def test_api3_validation_rejections(client):
     _login(client)
     spec = _spec_body()
-    cases = [   # (body 覆盖, 期望 status, 期望 code/reason 子串)
-        ({'spectrum': None}, 400, 'source_ambiguous'),                   # Q-23 双缺
-        ({'spectrum': spec, 'spectrum_id': 1}, 400, 'source_ambiguous'),  # Q-23 双给
+    cases = [   # (body override, expected status, expected code/reason substring)
+        ({'spectrum': None}, 400, 'source_ambiguous'),                   # Q-23 both missing
+        ({'spectrum': spec, 'spectrum_id': 1}, 400, 'source_ambiguous'),  # Q-23 both given
         (_cont_body(spec, models='pl'), 400, 'Q-13'),
         (_cont_body(spec, models=[]), 400, 'Q-13'),
         (_cont_body(spec, models=['powerlaw_3seg']), 400, 'powerlaw_3seg'),
-        (_cont_body(spec, models=['PowerLawDust']), 400, 'Q-13'),         # 类名不是别名
+        (_cont_body(spec, models=['PowerLawDust']), 400, 'Q-13'),         # class name is not an alias
         (_cont_body(spec, law='cahloo'), 400, 'Q-14'),
         (_cont_body(spec, rv_free=True), 400, 'rv_free'),
-        (_cont_body(spec, host_ext_mode='auto'), 400, 'host_ext_mode'),   # Q-32 闭集
-        (_cont_body(spec, host_ext_mode='prescribe'), 400, 'ebv 必填'),    # Q-32 无默认
+        (_cont_body(spec, host_ext_mode='auto'), 400, 'host_ext_mode'),   # Q-32 closed set
+        (_cont_body(spec, host_ext_mode='prescribe'), 400, 'ebv is required'),    # Q-32 no default
         (_cont_body(spec, host_ext_mode='prescribe', ebv=3.0), 400, 'C_HOST_EBV_MAX'),
         (_cont_body(spec, host_ext_mode='prescribe', ebv=-0.1), 400, 'host_ext_mode'),
         (_cont_body(spec, poly_order=0), 400, 'poly_order'),              # Q-15
@@ -119,8 +98,8 @@ def test_api3_validation_rejections(client):
         (_cont_body(spec, n_boot=1001), 400, 'n_boot'),                   # C_MAX_BOOT
         (_cont_body(spec, err_seed=1.5), 400, 'err_seed'),                # Q-35
         (_cont_body(spec, sigma_policy='nope'), 400, 'sigma_policy'),
-        # P2 切片 2c 起 factor=2 放行（F-108 合束算术落地，原 E-13 期次闸拆除；
-        # 闭集外的 5 仍 E-14，正例归 test_l2_specphot_p2c.py）
+        # From P2 slice 2c, factor=2 is admitted (the F-108 coaddition arithmetic lands, the original E-13 phase gate removed;
+        # 5 outside the closed set is still E-14, with the positive case in test_l2_specphot_p2c.py)
         (_cont_body(spec, preprocess={'factor': 5}), 400, 'rebin_factor'),
         (_cont_body(spec, models=['pl'], z=-0.1), 400, 'z'),
     ]
@@ -132,22 +111,22 @@ def test_api3_validation_rejections(client):
         assert d['code'] in ('bad_request_state', 'feature_disabled'), d
         assert needle in json.dumps(d, ensure_ascii=False), (over, d)
         assert 'spec_phot_version' in d and isinstance(d['warnings'], list)   # A-5
-    # smc 的曲线无 R_V 参数 ⇒ 任意"第三只 R_V"拒绝（F-64②，reason=rv_source）
+    # The smc curve has no R_V parameter ⇒ any "third R_V" is rejected (F-64②, reason=rv_source)
     r = client.post('/api/specphot/continuum', json=_cont_body(spec, rv=3.3))
     assert r.status_code == 400 and _json(r).get('reason') == 'rv_source'
-    # 未登录访客亦可用（2026-10-05 只读计算放开）：空体 ⇒ 400 参数校验而非 401
+    # Not-logged-in guests can also use it (the 2026-10-05 read-only-computation opening): empty body ⇒ 400 parameter validation rather than 401
     with client.session_transaction() as s:
         s.clear()
     assert client.post('/api/specphot/continuum', json={}).status_code == 400
     _login(client)
-    # 库内谱不存在 ⇒ 404 spectrum_not_found（E-01）
+    # The in-database spectrum does not exist ⇒ 404 spectrum_not_found (E-01)
     r = client.post('/api/specphot/continuum', json={'spectrum_id': 99999,
                                                      'models': ['pl']})
     assert r.status_code == 404 and _json(r)['code'] == 'spectrum_not_found'
 
 
 def test_api3_too_few_pixels_after_masks(client):
-    """非正流量 + 掩膜剔除后拟合区 < 8 px ⇒ E-04 band_unusable（§3.8 窗口语义）。"""
+    'Non-positive flux + fit region < 8 px after mask removal ⇒ E-04 band_unusable (the §3.8 window semantics).'
     _login(client)
     spec = _spec_body()
     spec['flux'] = [f if i < 6 else -abs(f) for i, f in enumerate(spec['flux'])]
@@ -155,10 +134,10 @@ def test_api3_too_few_pixels_after_masks(client):
     assert r.status_code == 400 and _json(r)['code'] == 'band_unusable'
 
 
-# ─── 2. 三态语义 + T-55 往返一致性 + T-56/T-58 ───────────────────────────
+# 2. Three-state semantics + T-55 round-trip consistency + T-56/T-58
 
 def _fit_mode(client, law, z, rv=None):
-    """fit 态拟合并回传（fit.response, pl_dust fit）。"""
+    'The fit state fits and returns (fit.response, pl_dust fit).'
     resp = _post_cont(client, _cont_body(_spec_body(law, z, rv), law=law, z=z))
     dust = next(f for f in resp['fits'] if f['model'] == 'pl_dust')
     return resp, dust
@@ -167,14 +146,11 @@ def _fit_mode(client, law, z, rv=None):
 @pytest.mark.parametrize('law,z,rv', [('smc', 0.5, None), ('mw', 0.0, None),
                                       ('mw_f99', 1.2, 3.1)])
 def test_t55_three_state_roundtrip_and_curve_b(client, law, z, rv):
-    """T-55/F-87/F-90②：fit 拟出 A_V ⇒ 反算 E(B−V)（只显示）⇒ prescribe 回填 ⇒
-    A_V 钉死值 == 拟合值（1e-9），且曲线 B 的改正因子与模型尘埃因子逐点互为
-    倒数（|ratio_B·ratio_model − 1| < 1e-9：同一 law 同一静止系波长轴，恰出现
-    一次、方向相反）。law×z 裁 3 例（见模块 docstring）。"""
+    "T-55/F-87/F-90②: fit produces A_V ⇒ E(B−V) back-computed (display only) ⇒ prescribe back-fills ⇒ the A_V pinned value == the fitted value (1e-9), and curve B's correction factor and the model dust factor are point-by-point reciprocals of each other (|ratio_B·ratio_model − 1| < 1e-9: the same law on the same rest-frame wavelength axis, appearing exactly once and in opposite directions). law×z trimmed to 3 cases (see the module docstring)."
     _login(client)
     _clear_cache()
     resp_fit, dust = _fit_mode(client, law, z, rv)
-    # fit 态：A_V 自由（n_par=3），拟合值回收真值；ebv_display 只作显示（F-90）
+    # fit state: A_V free (n_par=3), the fitted value recovers the true value; ebv_display is display only (F-90)
     assert dust['n_par'] == 3 and 'Av' in dust['params']
     assert dust['params']['Av'] == pytest.approx(AV_TRUE, abs=1e-6)
     assert dust['params']['beta'] == pytest.approx(BETA_TRUE, abs=1e-6)
@@ -183,10 +159,10 @@ def test_t55_three_state_roundtrip_and_curve_b(client, law, z, rv):
                                                 rel=1e-9)
     basis = dust['host_ext_basis']
     assert set(basis) == {'law', 'rv', 'rv_source', 'rv_source_note', 'screen_z',
-                          'lam_axis', 'form'}                        # T-56 七键
+                          'lam_axis', 'form'}                        # The T-56 seven keys
     assert basis['law'] == law and basis['screen_z'] == z
     assert basis['form'] == 'A_V = R_V·E(B−V)；A_λ = A_V·[A(λ)/A(V)]'
-    # prescribe 回填：A_V 钉死 == 拟合值；n_par 少一（T-58/F-87a）；CA-43 在场
+    # prescribe back-fill: A_V pinned == the fitted value; n_par one fewer (T-58/F-87a); CA-43 present
     ebv_back = av_ebv(av=dust['params']['Av'], rv=basis['rv'])
     resp_pr = _post_cont(client, _cont_body(_spec_body(law, z, rv), law=law, z=z,
                                             models=['pl_dust'],
@@ -195,14 +171,14 @@ def test_t55_three_state_roundtrip_and_curve_b(client, law, z, rv):
     assert resp_pr['av_prescribed'] == pytest.approx(dust['params']['Av'],
                                                      rel=1e-9, abs=1e-12)
     assert resp_pr['ebv_used'] == pytest.approx(ebv_back, rel=1e-12)
-    # A_V 退出自由参数表（F-87e）：n_par 少一、误差推断表无 Av；params 里作为
-    # 固定值回显（钉死值原样在场，T-58 的"消光因子恰出现一次"）
+    # A_V leaves the free-parameter table (F-87e): n_par one fewer, no Av in the uncertainty-inference table; in params it appears as
+    # a fixed-value echo (the pinned value present as-is, the T-58 "extinction factor appears exactly once")
     assert pr['n_par'] == dust['n_par'] - 1
     assert pr['params']['Av'] == pytest.approx(resp_pr['av_prescribed'], rel=1e-12)
     assert 'Av' not in pr['err_low'] and 'Av' not in pr['sigma_theta']
     assert pr['ebv_display'] is None and pr['ebv_display_err'] is None   # §3.9.3.1 + CA-43
     assert any(w['code'] == 'CA-43' for w in resp_pr['warnings'])
-    # 曲线 B 纯派生件（F-89/T-57）：depth=1、不导出、逐点改正因子与模型尘埃因子互倒
+    # Curve B is a pure derived product (F-89/T-57): depth=1, not exported, and its point-by-point correction factor is the reciprocal of the model dust factor
     dr = resp_pr['de_reddened']
     assert dr['derivation_depth'] == 1 and dr['exported'] is False
     assert dr['n_points'] == len(LAMS) and dr['txt22']
@@ -212,16 +188,15 @@ def test_t55_three_state_roundtrip_and_curve_b(client, law, z, rv):
     nu = C_AA_PER_S / lam_obs
     cfg = {'nu0': NU0_DEFAULT, 'z': z, 'law': law, 'rv': pr['host_ext_basis']['rv']}
     th = dict(pr['params'])
-    f_dust = MODEL_SPECS['pl_dust']['fnu'](th, nu, cfg)               # 含尘埃模型（mJy）
+    f_dust = MODEL_SPECS['pl_dust']['fnu'](th, nu, cfg)               # Dust-bearing model (mJy)
     th_nodust = {**th, 'Av': 0.0}
-    f_nodust = MODEL_SPECS['pl']['fnu'](th_nodust, nu, cfg)           # 同参数去尘埃
+    f_nodust = MODEL_SPECS['pl']['fnu'](th_nodust, nu, cfg)           # Same parameters de-dusted
     ratio_model = f_dust / f_nodust                                   # = 10^{-0.4·A_V·law}
-    assert np.max(np.abs(ratio_b * ratio_model - 1.0)) < 1e-9         # T-55 逐点 <1e-9
+    assert np.max(np.abs(ratio_b * ratio_model - 1.0)) < 1e-9         # T-55 point-by-point <1e-9
 
 
 def test_t56_rv_source_both_values(client):
-    """T-56③：同一律（lmc）标称/内禀两基准必须可辨且取宿主 laws.py 实测值
-    （3.16 vs 3.41，F-88③）；rv_source_note 写明基准出处。"""
+    'T-56③: the nominal/intrinsic two baselines of the same law (lmc) must be distinguishable and take the measured values of the host laws.py (3.16 vs 3.41, F-88③); rv_source_note states the baseline provenance.'
     _login(client)
     _clear_cache()
     assert host_laws._NOMINAL_RV['lmc'] == 3.16 and host_laws._INTRINSIC_RV['lmc'] == 3.41
@@ -236,14 +211,13 @@ def test_t56_rv_source_both_values(client):
     assert '_NOMINAL_RV' in b_nom['rv_source_note'] \
         and '_INTRINSIC_RV' in b_int['rv_source_note']
     assert 'intrinsic' in json.dumps(b_int, ensure_ascii=False)
-    # 重复别名去重（实现裁量）：7 个重复 'pl' ⇒ 单模型请求而非拒
+    # Duplicate alias de-duplication (implementation discretion): 7 duplicated 'pl' ⇒ a single-model request rather than a rejection
     d = _post_cont(client, _cont_body(_spec_body(), models=['pl'] * 7))
     assert d['models_requested'] == ['pl']
 
 
 def test_t58_off_fit_ebv_ignored_byte_identical(client):
-    """T-58③/Q-32：off（与 fit）携带 ebv ⇒ 忽略并回显 ebv_ignored=true，
-    其余所有键与不带 ebv 的响应逐字节相同（缓存清空后两次独立计算）。"""
+    'T-58③/Q-32: off (and fit) carrying ebv ⇒ ignored and ebv_ignored=true echoed, with all other keys byte-identical to the response without ebv (two independent computations after clearing the cache).'
     _login(client)
     spec = _spec_body()
     for mode in ('off', 'fit'):
@@ -265,8 +239,7 @@ def test_t58_off_fit_ebv_ignored_byte_identical(client):
 
 
 def test_f87_off_state_dust_free(client):
-    """F-87①：off 态 pl_dust 的 A_V≡0 钉死分支 —— 不进自由参数表、恒等价于 pl，
-    曲线 B 不出现（depth=0）；CA-43(off) 书面原因在场。"""
+    'F-87①: the A_V≡0 pinned branch of off-state pl_dust — it does not enter the free-parameter table and is permanently equivalent to pl, and curve B does not appear (depth=0); the CA-43(off) written reason is present.'
     _login(client)
     _clear_cache()
     resp = _post_cont(client, _cont_body(_spec_body(), host_ext_mode='off'))
@@ -280,7 +253,7 @@ def test_f87_off_state_dust_free(client):
                for w in resp['warnings'])
 
 
-# ─── 3. T-57：派生件零写入（与 T-47 同一快照口径） ──────────────────────────
+# 3. T-57: zero writes for derived products (the same snapshot convention as T-47)
 
 def _dsn():
     for var in ('AJST_TEST_DATABASE_URL', 'DATABASE_URL'):
@@ -319,8 +292,7 @@ def _fs_snapshot(root):
 
 
 def test_t57_derived_curve_zero_write(client):
-    """T-57（F-89③）：prescribe + 曲线 B 全过程后，catadata/ 与 backend/ 文件集
-    与 mtime、DB 三表行数与 max(id) 逐项不变；响应不含谱数组、无子谱文件。"""
+    'T-57 (F-89③): after the whole prescribe + curve B process, the file sets and mtimes of catadata/ and backend/ and the row counts and max(id) of the three DB tables are unchanged item by item; the response carries no spectrum arrays and there is no sub-spectrum file.'
     _login(client)
     cat = os.path.join(_REPO_ROOT, 'catadata')
     bak = os.path.join(_REPO_ROOT, 'backend')
@@ -329,12 +301,12 @@ def test_t57_derived_curve_zero_write(client):
     spec = _spec_body()
     resp = _post_cont(client, _cont_body(spec, host_ext_mode='prescribe', ebv=0.5))
     assert resp['de_reddened']['exported'] is False
-    assert 'lam_aa' not in json.dumps(resp)          # 响应不携带谱数组
-    assert (_fs_snapshot(cat), _fs_snapshot(bak)) == fs0, '文件侧发生变化'
-    assert _db_snapshot() == db0, 'DB 行数或 max(id) 发生变化'
+    assert 'lam_aa' not in json.dumps(resp)          # The response carries no spectrum arrays
+    assert (_fs_snapshot(cat), _fs_snapshot(bak)) == fs0, 'The file side changed'
+    assert _db_snapshot() == db0, 'DB row counts or max(id) changed'
 
 
-# ─── 4. §3.3 model 行：photometry 的 model 定标真实现 ─────────────────────
+# 4. §3.3 model row: the real implementation of photometry's model calibration
 
 CC = {'band': 'test-custom-r', 'lam_aa': [3990.0, 4045.0, 4100.0],
       't': [0.0, 1.0, 0.0], 'curve_kind': 'unknown'}
@@ -342,7 +314,7 @@ LAMS_M = [3900.0 + 10.0 * i for i in range(100)]
 
 
 def _model_spectrum():
-    """观测谱 = 模型曲线本身的采样（β=0 平 Fν，A=1 mJy）：Fλ = 1e-26·c/λ²。"""
+    'The observed spectrum = a sampling of the model curve itself (β=0 flat Fν, A=1 mJy): Fλ = 1e-26·c/λ².'
     lam = np.asarray(LAMS_M)
     flux = 1.0e-26 * C_AA_PER_S / lam ** 2
     return {'lam_aa': LAMS_M, 'flux': flux.tolist(),
@@ -350,7 +322,7 @@ def _model_spectrum():
 
 
 def _um_body(client, mode, meta_extra=None, **over):
-    # 先跑一次 S2（同一谱数组 ⇒ 同 spec_hash/mask_hash/preprocess_hash，Q-9/Q-34）
+    # Run S2 once first (the same spectrum array ⇒ the same spec_hash/mask_hash/preprocess_hash, Q-9/Q-34)
     spec = _model_spectrum()
     cont = _post_cont(client, _cont_body(spec, models=['pl']))
     um = {'mask_hash': cont['mask_hash'],
@@ -366,22 +338,20 @@ def _um_body(client, mode, meta_extra=None, **over):
 
 
 def test_model_calibration_analytic_flat_model(client):
-    """§3.3 model 行：模型谱代替观测谱。β=0 ⇒ Fν 恒 A=1 mJy，解析解
-    f_mjy≡1、m_AB≡C_AB_MJY_ZERO；与 direct 对同一曲线谱的合成值恒等；
-    σ 族按 null 出（S2 参数误差传播不在本期，TXT-23/CA-15）。"""
+    "§3.3 model row: the model spectrum replaces the observed spectrum. β=0 ⇒ Fν is constantly A=1 mJy, with the analytic solution f_mjy≡1 and m_AB≡C_AB_MJY_ZERO; identical to direct's synthetic values for the same curve spectrum; the σ family is emitted as null (S2 parameter error propagation is not in this cycle, TXT-23/CA-15)."
     _login(client)
     _clear_cache()
     d = _json(client.post('/api/specphot/photometry', json=_um_body(client, 'model')))
     assert d['mode_requested'] == 'model' and d['mode_effective'] == 'model'
     row = d['results'][0]
     assert row['band'] == 'test-custom-r' and row['extrapolated'] is False
-    assert row['f_mjy'] == pytest.approx(1.0, rel=1e-9)          # 平 Fν 解析解
+    assert row['f_mjy'] == pytest.approx(1.0, rel=1e-9)          # Flat-Fν analytic solution
     assert row['mag'] == pytest.approx(C_AB_MJY_ZERO, abs=1e-9)  # 16.4 − 2.5log10(1)
     assert row['mag_err_stat'] is None and row['f_err_mjy'] is None
     assert d['results'][0]['err_source']['mag_err_stat'] == 'none'
     assert any(w['code'] == 'CA-15' and w.get('reason') == 'model_mode_no_pixel_sigma'
                for w in row['warnings'])
-    # 与 direct 对同一模型曲线谱恒等（模型谱 = 观测谱的采样 ⇒ 同一积分）
+    # Identical to direct for the same model curve spectrum (the model spectrum = a sampling of the observed spectrum ⇒ the same integral)
     spec = _model_spectrum()
     spec['meta'] = {'flux_unit': 'erg/s/cm^2/Angstrom'}
     direct_body = {'spectrum': spec, 'bands': ['test-custom-r'],
@@ -394,8 +364,7 @@ def test_model_calibration_analytic_flat_model(client):
 
 
 def test_model_calibration_auto_falls_through_to_model(client):
-    """§3.3 auto 行：direct（非绝对）→ anchored（无锚点）→ model（use_model 在场）
-    依次降落，mode_effective='model' 且结果与显式 model 一致。"""
+    "§3.3 auto row: direct (non-absolute) → anchored (no anchors) → model (use_model present) land in that order, with mode_effective='model' and results matching the explicit model."
     _login(client)
     _clear_cache()
     d = _json(client.post('/api/specphot/photometry', json=_um_body(client, 'auto')))
@@ -404,29 +373,27 @@ def test_model_calibration_auto_falls_through_to_model(client):
 
 
 def test_model_calibration_gates(client):
-    """F-91⑦/Q-9 的服务端半段：mode='model' 无 use_model ⇒ 501 phase='P2'；
-    use_model.comparable=false ⇒ E-14 fit_not_comparable；mask_hash 不一致 ⇒
-    E-14 mask_mismatch；model 不在注册表别名集 ⇒ E-14。"""
+    "The server-side half of F-91⑦/Q-9: mode='model' without use_model ⇒ 501 phase='P2'; use_model.comparable=false ⇒ E-14 fit_not_comparable; mask_hash mismatch ⇒ E-14 mask_mismatch; model not in the registry alias set ⇒ E-14."
     _login(client)
     _clear_cache()
     spec = _model_spectrum()
-    # 无 use_model 的 model 路径保持 501（phase='P2'）
+    # The model path without use_model stays 501 (phase='P2')
     r = client.post('/api/specphot/photometry',
                     json={'spectrum': spec, 'bands': ['test-custom-r'],
                           'custom_curves': [CC], 'mode': 'model'})
     d = _json(r)
     assert r.status_code == 501 and d['code'] == 'feature_disabled' and d['phase'] == 'P2'
-    # comparable=false（S2 侧 CA-44）不得被消费
+    # comparable=false (S2-side CA-44) must not be consumed
     body = _um_body(client, 'model')
     body['use_model']['comparable'] = False
     r = client.post('/api/specphot/photometry', json=body)
     assert r.status_code == 400 and _json(r).get('reason') == 'fit_not_comparable'
-    # mask_hash 与本次掩膜不一致
+    # mask_hash disagrees with this run's mask
     body = _um_body(client, 'model')
     body['use_model']['mask_hash'] = '0' * 12
     r = client.post('/api/specphot/photometry', json=body)
     assert r.status_code == 400 and _json(r).get('reason') == 'mask_mismatch'
-    # poly 不可被 S1 消费（Chebyshev 基依赖拟合窗口定义）
+    # poly cannot be consumed by S1 (the Chebyshev basis depends on the fit-window definition)
     body = _um_body(client, 'model')
     body['use_model']['model'] = 'poly'
     body['use_model']['params'] = {'c0': 1.0}

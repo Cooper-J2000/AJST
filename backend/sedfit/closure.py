@@ -1,27 +1,4 @@
-"""M3: 闭包关系 α–β 诊断（纯计算，同步；设计方案 §3-M3）。
-
-约定 Fν ∝ t^(−α) ν^(−β)（喷流前演化）。系数表存于同目录
-closure_relations.json（模块级缓存；比照 backend/relations.json 做法，
-便于审校与扩充）。无注入标准关系取自 Sari+1998 / Granot & Sari 2002 /
-Sari, Piran & Halpern 1999；能量注入关系（L∝t^q 参数化）取自
-Racusin+2009 (ApJ 698:43) Table 1 列 c，injection=true 条目的 alpha 以
-{a0, qa, b0, qb} 表示 a=a0+qa·q、b=b0+qb·q：调用时提供 q（0≤q<1，
-文献常用范围）才代入求值并参与排名，q=None 时注入条目不参与。
-
-诊断逻辑：对每条关系计算 α_pred = a·β + b 与偏差 σ 数
-    σ_dev = |α_obs − α_pred| / √(σ_α² + (a·σ_β)²)
-按 σ_dev 升序排名；p 无关的固定 β 段（快冷 ν_c<ν<ν_m）另报 β 偏差 beta_dev。
-alpha_err/beta_err 可不填（None/0）：分母为 0 时 sigma_dev 输出 null 并附
-note「未提供误差，仅给点估计偏差」，此时给 abs_dev = |α_obs − α_pred|。
-所有对外返回值（diagnose / plot_data）均经 _finite 清洗，保证不含
-NaN/Infinity（Flask jsonify 默认会输出非法 JSON 的 Infinity）。
-
-p_candidates 按 设计方案 §3-M2/M3 约定给出两候选：
-    below_nuc      = 2β+1（ν_m<ν<ν_c 标准映射）
-    slow_above_nuc = 2β+2（设计方案保留的备选映射，与 sedfit/models.py 的
-                     p_alt_2beta_plus_2 对齐；注意标准理论中 ν>ν_c 对应
-                     p=2β，各关系自身的 p 字段给出的是标准映射）
-"""
+'M3: the closure-relation α–β diagnostics (pure computation, synchronous; design spec §3-M3). Convention Fν ∝ t^(−α) ν^(−β) (pre-jet-break evolution). The coefficient table lives in the same directory\'s closure_relations.json (a module-level cache; mirroring backend/relations.json\'s approach for easy review and extension). The no-injection standard relations come from Sari+1998 / Granot & Sari 2002 / Sari, Piran & Halpern 1999; the energy-injection relations (L∝t^q parameterization) come from Racusin+2009 (ApJ 698:43) Table 1 column c, with injection=true entries\' alpha expressed as {a0, qa, b0, qb} meaning a=a0+qa·q and b=b0+qb·q: q (0≤q<1, the literature\'s common range) must be provided at call time to substitute and rank, and with q=None injection entries do not participate. Diagnostic logic: for each relation compute α_pred = a·β + b and the deviation\'s σ number σ_dev = |α_obs − α_pred| / √(σ_α² + (a·σ_β)²), ranked ascending by σ_dev; the p-irrelevant fixed-β segments (fast-cooling ν_c<ν<ν_m) additionally report the β deviation beta_dev. alpha_err/beta_err may be omitted (None/0): with a zero denominator, sigma_dev outputs null with the note "no errors provided; only the point-estimate deviation is given", where abs_dev = |α_obs − α_pred|. All outward return values (diagnose / plot_data) pass through _finite cleaning, guaranteeing no NaN/Infinity (Flask\'s jsonify would otherwise emit Infinity, which is illegal JSON). p_candidates gives two candidates per design spec §3-M2/M3: below_nuc = 2β+1 (the ν_m<ν<ν_c standard mapping) and slow_above_nuc = 2β+2 (a fallback mapping kept by the design spec, aligned with sedfit/models.py\'s p_alt_2beta_plus_2; note that in standard theory ν>ν_c corresponds to p=2β, and each relation\'s own p field gives the standard mapping).'
 import ast
 import json
 import math
@@ -34,7 +11,7 @@ _cache = None
 
 
 def load_table():
-    """加载闭包关系系数表（模块级缓存）。返回 {'_meta': ..., 'relations': [...]}"""
+    "Load the closure-relation coefficient table (module-level cache). Returns {'_meta': ..., 'relations': [...]}"
     global _cache
     if _cache is None:
         with open(_RELATIONS_PATH, encoding='utf-8') as f:
@@ -43,8 +20,7 @@ def load_table():
 
 
 def _p_from_expr(expr, beta):
-    """由 β 反解 p。expr 为 '2*beta' / '2*beta+1' 形式的白名单表达式；
-    None（p 无关段）返回 None。白名单解析，不用 eval。"""
+    "Solve p from β. expr is a whitelist expression of the form '2*beta' / '2*beta+1'; returns None for None (segments where p is irrelevant). Whitelist parsing, no eval."
     if not expr:
         return None
     tree = ast.parse(expr, mode='eval')
@@ -68,16 +44,16 @@ def _p_from_expr(expr, beta):
             return l / r
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
             return -_node(n.operand)
-        raise ValueError(f'p 表达式含不允许的语法: {expr!r}')
+        raise ValueError(f"The p expression contains disallowed syntax: {expr!r}")
 
     return _node(tree)
 
 
-_NO_ERR_NOTE = '未提供误差，仅给点估计偏差'
+_NO_ERR_NOTE = 'No uncertainties provided; only point-estimate deviations are given'
 
 
 def _finite(obj):
-    """递归清洗：非有限浮点（NaN/±Infinity）→ None，保证 jsonify 输出合法 JSON"""
+    'Recursive cleaning: non-finite floats (NaN/±Infinity) → None, so jsonify outputs valid JSON'
     if isinstance(obj, dict):
         return {k: _finite(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -88,9 +64,7 @@ def _finite(obj):
 
 
 def _ab_of(rel, q):
-    """取关系的 (a, b) 斜率/截距。注入条目（injection=true）alpha 为
-    {a0, qa, b0, qb} 参数化：a=a0+qa·q、b=b0+qb·q，q 为 None 时返回 None
-    （调用方据此跳过，不参与排名/绘图）。"""
+    "Get the relation's (a, b) slope/intercept. For injection entries (injection=true), alpha is parameterized as {a0, qa, b0, qb}: a=a0+qa·q, b=b0+qb·q; returns None when q is None (the caller skips them accordingly; they take no part in ranking/plotting)."
     al = rel['alpha']
     if rel.get('injection') is True or 'a0' in al:
         if q is None:
@@ -101,24 +75,15 @@ def _ab_of(rel, q):
 
 
 def _check_q(q):
-    """能量注入指数合法性：0≤q<1（文献常用范围），越界抛 ValueError（路由层 400）"""
+    'Energy-injection index validity: 0≤q<1 (the range commonly used in the literature); out of range raises ValueError (routes convert to 400)'
     q = float(q)
     if not math.isfinite(q) or not 0.0 <= q < 1.0:
-        raise ValueError(f'q（能量注入指数）必须满足 0 ≤ q < 1，得到 {q!r}')
+        raise ValueError(f"q (energy injection index) must satisfy 0 ≤ q < 1, got {q!r}")
     return q
 
 
 def diagnose(alpha, alpha_err, beta, beta_err, q=None):
-    """闭包关系诊断。alpha/beta 为观测值，alpha_err/beta_err 为 1σ 误差
-    （可 None/0：此时 sigma_dev 为 null，仅给点估计偏差 abs_dev）。
-    q：可选能量注入指数（L∝t^q，0≤q<1）；提供时注入条目代入 q 求值后
-    参与排名，为 None 时注入条目不参与。
-
-    返回 {input, ranking: [{id, label, medium, regime, segment, injection,
-                            alpha_pred, sigma_dev, abs_dev, note, beta_dev,
-                            p, ref}],
-           best, p_candidates}
-    """
+    'Closure-relation diagnostics. alpha/beta are the observed values, alpha_err/beta_err the 1σ errors (may be None/0: then sigma_dev is null and only the point-estimate deviation abs_dev is given). q: the optional energy-injection index (L∝t^q, 0≤q<1); when provided, injection entries are evaluated at q and take part in the ranking; when None, injection entries do not participate. Returns {input, ranking: [{id, label, medium, regime, segment, injection, alpha_pred, sigma_dev, abs_dev, note, beta_dev, p, ref}], best, p_candidates}'
     alpha = float(alpha)
     beta = float(beta)
     alpha_err = max(float(alpha_err or 0.0), 0.0)
@@ -130,7 +95,7 @@ def diagnose(alpha, alpha_err, beta, beta_err, q=None):
     for rel in load_table()['relations']:
         ab = _ab_of(rel, q)
         if ab is None:
-            continue  # 注入条目且未提供 q：不参与排名
+            continue  # An injection entry without q provided: does not take part in ranking
         a, b = ab
         alpha_pred = a * beta + b
         abs_dev = abs(alpha - alpha_pred)
@@ -139,7 +104,7 @@ def diagnose(alpha, alpha_err, beta, beta_err, q=None):
             sigma_dev = abs_dev / sigma
             note = None
         else:
-            # 未提供误差：无法给 σ 数，退化为点估计偏差
+            # No error provided: no σ number can be given, degrading to the point-estimate deviation
             sigma_dev = None
             note = _NO_ERR_NOTE
         beta_fixed = (rel.get('beta') or {}).get('fixed')
@@ -156,13 +121,13 @@ def diagnose(alpha, alpha_err, beta, beta_err, q=None):
             'sigma_dev': sigma_dev,
             'abs_dev': abs_dev,
             'note': note,
-            # p 无关段（快冷 ν_c<ν<ν_m）的 β 一致性检查（固定 β=1/2）
+            # The β consistency check of p-irrelevant segments (fast-cooling ν_c<ν<ν_m) (fixed β=1/2)
             'beta_fixed': beta_fixed,
             'beta_dev': beta_dev,
             'p': _p_from_expr(rel.get('p'), beta),
             'ref': rel.get('ref'),
         })
-    # sigma_dev 为 null（未提供误差）的条目排在有 σ 数的之后，组内按 abs_dev 升序
+    # Entries with sigma_dev null (no error provided) sort after those with σ numbers, ascending by abs_dev within the group
     ranking.sort(key=lambda r: (r['sigma_dev'] is None,
                                 r['sigma_dev'] if r['sigma_dev'] is not None
                                 else r['abs_dev']))
@@ -171,22 +136,14 @@ def diagnose(alpha, alpha_err, beta, beta_err, q=None):
                   'beta': beta, 'beta_err': beta_err, 'q': q},
         'ranking': ranking,
         'best': ranking[0] if ranking else None,
-        # 设计方案 §3-M2/M3 约定的 p 候选（语义见模块 docstring）
+        # The p candidates per design spec §3-M2/M3 (semantics in the module docstring)
         'p_candidates': {'below_nuc': 2.0 * beta + 1.0,
                          'slow_above_nuc': 2.0 * beta + 2.0},
     })
 
 
 def plot_data(alpha, alpha_err, beta, beta_err, q=None):
-    """α–β 诊断图的绘图数据：各理论线端点 + 数据点（Racusin+2009 风格）。
-
-    q：可选能量注入指数（L∝t^q，0≤q<1）；提供时注入关系线一并绘出
-    （line dict 带 dash=True，绘图层用虚线区分）。
-
-    返回 {point: {beta, alpha, beta_err, alpha_err},
-           lines: [{id, label, beta: [b1, b2], alpha: [a1, a2]}],
-           beta_range: [bmin, bmax]}
-    β 轴范围取数据点附近并至少覆盖 [0, 1.6]（余辉 β 常见域）。"""
+    'Plotting data for the α–β diagnostic plot: theoretical-line endpoints + data points (Racusin+2009 style). q: the optional energy-injection index (L∝t^q, 0≤q<1); when provided, injection-relation lines are drawn too (the line dict carries dash=True; the plotting layer distinguishes them by dashes). Returns {point: {beta, alpha, beta_err, alpha_err}, lines: [{id, label, beta: [b1, b2], alpha: [a1, a2]}], beta_range: [bmin, bmax]}. The β axis range is taken near the data point and covers at least [0, 1.6] (the common domain of afterglow β).'
     beta = float(beta)
     alpha = float(alpha)
     if q is not None:
@@ -197,10 +154,10 @@ def plot_data(alpha, alpha_err, beta, beta_err, q=None):
     for rel in load_table()['relations']:
         ab = _ab_of(rel, q)
         if ab is None:
-            continue  # 注入条目且未提供 q：不画
+            continue  # An injection entry without q provided: not drawn
         a, b = ab
         dash = rel.get('injection') is True
-        # 固定 β 段（a=0 且 beta.fixed）画成竖线标记该 β 值
+        # Fixed-β segments (a=0 with beta.fixed) draw as vertical lines marking that β value
         beta_fixed = (rel.get('beta') or {}).get('fixed')
         if beta_fixed is not None and a == 0.0:
             lines.append({'id': rel['id'], 'label': rel['label'],
@@ -222,8 +179,7 @@ def plot_data(alpha, alpha_err, beta, beta_err, q=None):
 
 
 def make_plot(alpha, alpha_err, beta, beta_err, q=None):
-    """生成 α–β 诊断图 PNG 字节（matplotlib Agg，英文标签）。
-    q：可选能量注入指数；提供时注入关系线用虚线绘制。"""
+    'Generate the α–β diagnostic plot as PNG bytes (matplotlib Agg, English labels). q: the optional energy-injection index; when provided, injection-relation lines are drawn dashed.'
     import io
 
     import matplotlib
@@ -256,7 +212,7 @@ def make_plot(alpha, alpha_err, beta, beta_err, q=None):
     title = 'Closure relation check'
     if best:
         sd = best.get('sigma_dev')
-        # 未提供误差时 sigma_dev 为 None，标题退化为点估计偏差
+        # Without errors provided, sigma_dev is None and the title degrades to the point-estimate deviation
         title += (f"   best: {best.get('id')} ({sd:.2f}σ)" if sd is not None
                   else f"   best: {best.get('id')} "
                        f"(|Δα|={best.get('abs_dev', 0):.2f}, no errors)")

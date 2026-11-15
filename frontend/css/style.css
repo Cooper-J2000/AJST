@@ -129,7 +129,7 @@ body {
   -webkit-text-fill-color: transparent;
 }
 
-/* ─── 主题悬浮窗（顶栏按钮下方；配色 7 色点 + 明暗两档） ─── */
+/* ─── 显示设置悬浮窗（顶栏按钮下方；配色 7 色点 + 明暗两档 + 中英文） ─── */
 .theme-panel {
   position: fixed;
   z-index: 1060;

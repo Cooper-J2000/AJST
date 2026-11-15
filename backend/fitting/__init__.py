@@ -1,1 +1,1 @@
-"""余辉拟合子系统：拟合引擎框架 + 单 worker 任务队列。"""
+'Afterglow fitting subsystem: fitting-engine framework + single-worker job queue.'

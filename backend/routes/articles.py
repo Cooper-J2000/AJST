@@ -1,10 +1,4 @@
-"""
-相关研究文章（每个源可多条：简称 + 标题 + 链接 + BibTeX；以自增 id 定位，简称不唯一）
-GET    /api/articles?transient_id=X   — 列表（公开）
-POST   /api/articles                   — 添加（登录即可，source 自动记录为当前账户）
-PUT    /api/articles/<id>              — 修改（仅管理员）
-DELETE /api/articles/<id>              — 删除（仅管理员）
-"""
+'Related research articles (multiple per source: short name + title + link + BibTeX; located by auto-increment id, short name not unique). GET /api/articles?transient_id=X — list (public). POST /api/articles — add (login enough; source auto-recorded as the current account). PUT /api/articles/<id> — modify (admins only). DELETE /api/articles/<id> — delete (admins only).'
 from flask import Blueprint, request, jsonify
 from app import get_session, require_auth, require_admin, current_username
 from models import Article
@@ -33,14 +27,14 @@ def create_article():
     name = (body.get('name') or '').strip()
     url = (body.get('url') or '').strip()
     if not tid or not name or not url:
-        return {'error': 'transient_id / name / url 均为必填'}, 400
-    # 可选字段：标题、BibTeX（空串存 None）
+        return {'error': 'transient_id / name / url are all required.'}, 400
+    # Optional fields: title, BibTeX (empty string stored as None)
     title = (body.get('title') or '').strip() or None
     bibtex = (body.get('bibtex') or '').strip() or None
     sess = get_session()
     try:
         a = Article(transient_id=tid, name=name, url=url, title=title, bibtex=bibtex,
-                    source=current_username())  # 网页录入：自动记录提交账户
+                    source=current_username())  # Web entry: the submitting account is auto-recorded
         sess.add(a)
         sess.commit()
         return jsonify(a.to_dict()), 201
@@ -63,14 +57,14 @@ def update_article(aid):
         if 'name' in body:
             name = (body['name'] or '').strip()
             if not name:
-                return {'error': 'name 不能为空'}, 400
+                return {'error': 'name is required.'}, 400
             a.name = name
         if 'url' in body:
             url = (body['url'] or '').strip()
             if not url:
-                return {'error': 'url 不能为空'}, 400
+                return {'error': 'url is required.'}, 400
             a.url = url
-        # 可选字段可改可清空（空串 → None）
+        # Optional fields can be edited or cleared (empty string → None)
         if 'title' in body:
             a.title = (body['title'] or '').strip() or None
         if 'bibtex' in body:

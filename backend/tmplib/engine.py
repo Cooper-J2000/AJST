@@ -50,9 +50,9 @@ HOST_LIMITS = {
 }
 
 
-#: 引擎错误码 → (AJST code, HTTP)（E-16 映射表；T-16/T-32：互不借用）。
-#: routes/tmplib 与 compare.run（API-8 部分成功协议）共用这一份，防止两处漂移
-#: ——审核 P1-1：批量通路此前按异常类型兜底，E_DOMAIN 等被吞成 TL_INTERNAL。
+# : engine error codes → (AJST code, HTTP) (E-16's mapping table; T-16/T-32: never borrowed from each other).
+# : routes/tmplib and compare.run (API-8's partial-success protocol) share this one, preventing drift between the two
+# : — review P1-1: the batch path previously fell back by exception type, with E_DOMAIN etc. swallowed into TL_INTERNAL.
 ENGINE_CODE_MAP = {
     'E_CFG': ('TL_INCONSISTENT_ARGS', 400),
     'E_DATA': ('TL_DATA', 422),
@@ -106,17 +106,17 @@ def available(root: str | Path | None = None) -> dict:
     reasons: list[dict] = []
     if _import() is None:
         reasons.append({"code": "engine-import-failed",
-                        "detail": "chromashift 无法导入当前解释器"})
+                        "detail": 'chromashift cannot be imported in the current interpreter'})
     base = Path(root) if root is not None else paths.library_root()
     if not base.is_dir():
         reasons.append({"code": "root-missing",
-                        "detail": "模板库根目录不存在（env AJST_TMPLIB_DIR 可覆盖）"})
+                        "detail": 'The template library root directory does not exist (can be overridden via env AJST_TMPLIB_DIR)'})
     else:
         for rel in ("templates", "data/raw", "data/surfaces", "data/filters/curves",
                     "data/filters/index.json"):
             if not (base / rel).exists():
                 reasons.append({"code": f"root-incomplete:{rel}",
-                                "detail": f"模板库缺少 {rel}"})
+                                "detail": f"The template library is missing {rel}"})
     dep_bad = [k for k, v in deps().items() if not v["ok"]]
     if dep_bad:
         reasons.append({"code": "deps-below-floor",
@@ -129,7 +129,7 @@ def require():
     cs = _import()
     if cs is None:
         raise EngineUnavailable([{"code": "engine-import-failed",
-                                  "detail": "chromashift 无法导入当前解释器"}])
+                                  "detail": 'chromashift cannot be imported in the current interpreter'}])
     return cs
 
 
@@ -288,14 +288,7 @@ _warm: dict = {"done": False, "ok": None, "error": None, "surfaces": 0}
 
 
 def warm(root: str | Path | None = None) -> dict:
-    """Pre-load the FilterBank and every shipped surface once (ST-6).
-
-    Purely read-only (bank_cached/load_surface_cached -- A-3: no rebuild); a
-    failure is recorded for API-1 via warm_status() and must not crash the
-    caller.  Safe to call more than once; the status reflects the last run.
-    The slow IO happens OUTSIDE the status lock (复审 P3：预热期间 API-1 的
-    warm_status() 不得在锁上等待秒级读盘).
-    """
+    "Pre-load the FilterBank and every shipped surface once (ST-6). Purely read-only (bank_cached/load_surface_cached — A-3: no rebuild); a failure is recorded for API-1 via warm_status() and must not crash the caller. Safe to call more than once; the status reflects the last run. The slow IO happens OUTSIDE the status lock (review P3: during warm-up, API-1's warm_status() must not wait on the lock for seconds-long disk reads)."
     base = Path(root) if root is not None else paths.library_root()
     result = {"done": True, "ok": True, "error": None, "surfaces": 0}
     try:
@@ -314,6 +307,6 @@ def warm(root: str | Path | None = None) -> dict:
 
 
 def warm_status() -> dict:
-    """The last warm run's outcome (API-1: warm 失败 ⇒ 显形，不静默)。"""
+    "The last warm run's outcome (API-1: a warm failure ⇒ surfaced, never silent)."
     with _warm_lock:
         return dict(_warm)

@@ -1,31 +1,4 @@
-"""DB → qualified rows for the template wizard (design doc 02 §3.2, F-10..F-14).
-
-Pipeline, all pure after the single fetch (ST-1: no session is held past
-`fetch_rows`; ST-8: one projection query, never N+1):
-
-1. `fetch_rows` pulls the full projection for one transient in a single query
-   (the largest source, GRB060218A, is 5373 rows -- §8.3 budgets API-4 at
-   900 ms for exactly this shape).
-2. `build_rowset` applies, in order, each row counting exactly once:
-   nonmag (F-14: Jy/mJy rows -- the 10 keV / GHz class -- are intercepted at
-   fetch level, never reach the CSV) → band not in the engine registry
-   (F-08 strict same-name, no lower() folding: Cousins R ≠ SDSS r) → band
-   deselected by the author → gext 档取数（F-11）：有改正产物（mag_gextcor）
-   用派生值；gext_corr=y 无产物 = 录入权威值已改正（原文已改正），回退原始值；
-   gext_corr 非真且无产物 = 未改正，dropped → NULL mag_system under the chosen
-   F-10 policy → upperlimit/discard (F-12: written into the CSV with truthy
-   tokens so the engine's clean_rows does the accounting; counted under
-   rejected so `kept` is the number that can enter the fit).
-3. The CSV (§4.3 long layout) and the 7th fingerprint (F-52) share ONE token
-   recipe (D-5 finalised here): floats `repr()`, bools `true`/`false`,
-   None → empty.  `rows_hash` therefore hashes exactly what `write_csv`
-   writes, and a live recompute from the same recipe is comparable.
-
-`row_ledger` follows §4.1 key-for-key (total / kept / rejected{upperlimit,
-discard, mag_system_missing, nonmag, gext_missing} plus the two added reasons
-unmapped_band / band_deselected).  Invariant:
-total == kept + sum(rejected.values()).
-"""
+"DB → qualified rows for the template wizard (design doc 02 §3.2, F-10..F-14). Pipeline, all pure after the single fetch (ST-1: no session held past `fetch_rows`; ST-8: one projection query, never N+1): 1. `fetch_rows` pulls the full projection for one transient in a single query (the largest source, GRB060218A, is 5373 rows -- §8.3 budgets API-4 at 900 ms for exactly this shape). 2. `build_rowset` applies, in order, each row counting exactly once: nonmag (F-14: Jy/mJy rows -- the 10 keV / GHz class -- are intercepted at fetch level, never reaching the CSV) → a band not in the engine registry (F-08' strict same-name, no lower() folding: Cousins R ≠ SDSS r) → a band deselected by the author → the gext tier's data fetch (F-11): with correction products (mag_gextcor) use the derived values; gext_corr=y without products = the ingested authoritative value was already corrected (the original was corrected), falling back to the raw value; gext_corr not true without products = uncorrected, dropped → a NULL mag_system under the chosen F-10 policy → upperlimit/discard (F-12: written into the CSV with truthy tokens so the engine's clean_rows does the accounting; counted under rejected so `kept` is the number that can enter the fit). 3. The CSV (§4.3's long layout) and the 7th fingerprint (F-52) share ONE token recipe (D-5 finalised here): floats `repr()`, bools `true`/`false`, None → empty. `rows_hash` therefore hashes exactly what `write_csv` writes, and a live recompute from the same recipe is comparable. `row_ledger` follows §4.1 key-for-key (total / kept / rejected{upperlimit, discard, mag_system_missing, nonmag, gext_missing} plus the two added reasons unmapped_band / band_deselected). Invariant: total == kept + sum(rejected.values())."
 
 from __future__ import annotations
 
@@ -62,7 +35,7 @@ class SourceRejected(Exception):
     """null_system_policy='drop-source' fired: the whole source is void (F-10)."""
 
     def __init__(self, n_missing: int):
-        super().__init__(f"{n_missing} 行缺测光系统")
+        super().__init__(f"{n_missing} rows lack a photometric system")
         self.n_missing = n_missing
 
 
@@ -128,7 +101,7 @@ def row_tokens(row) -> str:
 
 
 def rows_hash(csv_rows) -> str:
-    """F-52 第 7 项指纹 over the frozen row set (delegates to guard)."""
+    "F-52's item-7 fingerprint over the frozen row set (delegates to guard)."
     return guard.rows_sha256(csv_rows)
 
 
@@ -139,24 +112,11 @@ def build_rowset(rows: list[dict], *, rowset: str,
                  declarations: dict | None = None,
                  bands: list[str] | None = None,
                  registry_ids: set[str] | frozenset = frozenset()):
-    """Apply F-08/F-10/F-11/F-14 to fetched rows.
-
-    `declarations`: {band: engine-system} for policy 'declare' (author-declared
-    system for that band's NULL-system rows).  `bands`: author-selected band
-    subset (None = every registry-mapped band).  Returns
-    (csv_rows, ledger, band_table); raises SourceRejected for 'drop-source'.
-
-    Rejection priority (each row counted once): nonmag → unmapped_band →
-    band_deselected → gext_missing（gext 档 gext_corr 非真且无派生值的行）
-    → mag_system_missing → upperlimit/discard
-    (these last two are *written* to the CSV, F-12, but counted as rejected
-    because the engine's clean_rows keeps them out of the fit).
-    """
+    "Apply F-08/F-10/F-11/F-14 to fetched rows. `declarations`: {band: engine-system} for policy 'declare' (the author-declared system for that band's NULL-system rows). `bands`: the author-selected band subset (None = every registry-mapped band). Returns (csv_rows, ledger, band_table); raises SourceRejected for 'drop-source'. Rejection priority (each row counted once): nonmag → unmapped_band → band_deselected → gext_missing (rows of the gext tier with gext_corr not true and no derived values) → mag_system_missing → upperlimit/discard (these last two are *written* to the CSV, F-12, but counted as rejected because the engine's clean_rows keeps them out of the fit)."
     if rowset not in ROWSETS:
-        raise ValueError(f"rowset 必须是 {ROWSETS}，得到 {rowset!r}")
+        raise ValueError(f"rowset must be {ROWSETS}, got {rowset!r}")
     if null_system_policy not in NULL_POLICIES:
-        raise ValueError(f"null_system_policy 必须是 {NULL_POLICIES}，"
-                         f"得到 {null_system_policy!r}")
+        raise ValueError(f"null_system_policy must be {NULL_POLICIES}, got {null_system_policy!r}")
     declarations = declarations or {}
     selected = None if bands is None else set(bands)
 
@@ -204,7 +164,7 @@ def build_rowset(rows: list[dict], *, rowset: str,
         else:
             b["gext_missing"] += 1
             if r["gext_corr"]:
-                b["gext_fallback"] += 1   # y 无派生值：原文已改正行，进面取原始值
+                b["gext_fallback"] += 1   # y without derived values: rows whose authoritative value was already corrected enter the surface taking the raw value
 
         if r["flux_density_unit"] != MAG_UNIT:               # F-14
             rejected["nonmag"] += 1
@@ -218,13 +178,13 @@ def build_rowset(rows: list[dict], *, rowset: str,
 
         if rowset == "gext":                                 # F-11
             if r["mag_gextcor"] is not None:
-                # 有引擎改正产物 → 用派生值（gext_corr 为 n 也成立：flag 只描述
-                # 录入权威值，「算过」由派生列有无体现）
+                # Engine correction products present → use the derived values (true even when gext_corr is n: the flag only describes
+                # the ingested authoritative value; "computed" is reflected by the derived columns' presence)
                 mag, err, system = r["mag_gextcor"], r["mag_gextcor_err"], "ab"
             elif r["gext_corr"]:
-                # gext_corr=y 且派生列全空：录入权威值已改正（原文已改正），
-                # 原始值即改正值——回退取原始星等、按其原始星等系统记账
-                # （与导出/前端同口径）；NULL 系统行按 F-10 当前口径处置
+                # gext_corr=y with all derived columns empty: the ingested authoritative value was already corrected (the original was corrected),
+                # so the raw value is the corrected value — fall back to the raw magnitude, booked under its original magnitude system
+                # (the same convention as the export/frontend); NULL-system rows handled per F-10's current convention
                 mag, err = r["flux_density"], r["flux_density_err"]
                 system = sys_tok
                 if system is None:
@@ -235,7 +195,7 @@ def build_rowset(rows: list[dict], *, rowset: str,
                         continue
                 gext_fallback += 1
             else:
-                rejected["gext_missing"] += 1  # n 且无派生值：未改正，不进 gext 档
+                rejected["gext_missing"] += 1  # n without derived values: uncorrected, not entering the gext tier
                 continue
         else:
             mag, err = r["flux_density"], r["flux_density_err"]
@@ -250,18 +210,18 @@ def build_rowset(rows: list[dict], *, rowset: str,
                 rejected["mag_system_missing"] += 1
                 continue
         if mag is None or r["time"] is None:
-            # 量级行却缺值/缺时刻：无法进面，单列账目（实测当前库为 0，兜底用）
+            # Magnitude rows missing values/epochs: cannot enter the surface; a single-column ledger (currently 0 in the catalog, kept as a backstop)
             rejected["missing_value"] += 1
             continue
 
         if err is None:
-            # TXT-12 第三段：进面但无误差列 ⇒ 进误差预算 photometric 项时缺席
+            # TXT-12's third paragraph: entered the surface but without an error column ⇒ absent from the error budget's photometric term
             missing_err += 1
         if rowset == "gext" and sys_tok == "vega" and r["mag_gextcor"] is not None:
-            # 审核更正（P3-9）披露项：gext 行集凡取改正列者一律按 AB 记账（依据
-            # models.py 列注释「银消改正后 AB 星等」）；原始行自称 Vega 的行在此
-            # 计数显形，不静默。原文已改正的回退行按原始系统记账、不在此列。
-            # 此账不改写值，只让账本可核查。
+            # The review correction (P3-9) disclosure item: whenever gext rows take the corrected column they are booked as AB (per
+            # models.py's column note "AB magnitude after Galactic extinction correction"); rows whose originals claim Vega are
+            # counted and surfaced here, never silently. Fallback rows whose originals were already corrected are booked under their original system and not counted here.
+            # This ledger never rewrites values; it only makes the ledger auditable.
             gext_system_overrides += 1
         csv_rows.append((band, float(r["time"]), float(mag),
                          None if err is None else float(err),
@@ -343,9 +303,7 @@ def ca12_alert(transient: dict, candidates: list[dict]) -> dict | None:
 
 
 def estimate_indomain(ledger: dict, band_table: dict, bank) -> dict:
-    """U-19 pre-build estimate: magnitude rows that survive extraction AND sit
-    on a band whose registry record has a measured curve (trust curve/curve+svo).
-    预估口径到此为止；真实值在建面后用逐点 predict 算（F-45 两段式）。"""
+    "U-19 pre-build estimate: magnitude rows that survive extraction AND sit on a band whose registry record has a measured curve (trust curve/curve+svo). The estimate stops here; the real value is computed with per-point predict after the surface is built (F-45's two-stage design)."
     on_curve = 0
     for band, b in band_table.items():
         if not b["in_registry"]:
@@ -355,7 +313,7 @@ def estimate_indomain(ledger: dict, band_table: dict, bank) -> dict:
         except Exception:
             trust = None
         if trust in ("curve+svo", "curve"):
-            # 该带可进面行数 = 星等行 − 默认(raw+drop)会被剔的 NULL 系统行
+            # The band's surface-eligible row count = magnitude rows − the NULL-system rows that the default(raw+drop) would remove
             on_curve += b["rows"] - b["nonmag"] - b["systems"]["null"]
     mag_rows = ledger["total"] - ledger["rejected"]["nonmag"]
     return {"magnitude_rows": mag_rows,
@@ -363,4 +321,4 @@ def estimate_indomain(ledger: dict, band_table: dict, bank) -> dict:
             "estimated_answerable": on_curve,
             "estimated_pct": round(100.0 * on_curve / mag_rows, 1)
             if mag_rows else None,
-            "note": "预估 = 落在有曲线波段上的可入行数；真实可答率建面后实测（F-45）"}
+            "note": 'Estimate = the number of rows eligible for inclusion that fall on bands with curves; the true hit rate is measured after the surface build (F-45)'}

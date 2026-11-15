@@ -1,12 +1,4 @@
-"""specphot.meta —— API-1（首屏 meta）/ API-5（曲线点集）/ API-6（health）/ API-8（按坐标查 E(B−V)）。
-
-API-4 的未到期占位已随 P3 切片 2 删除（真实现迁 lines_api.py 的 POST /line；
-API-2=photometry.py、API-3=continuum_api.py 同此先例）。
-
-库内谱装载走 reader.load_catalog_spectrum：本文件只负责把「Spectrum 记录 + 文件」
-装配成与宿主 GET /api/spectra/<id> 等价的 payload（字符串行清洗 +
-wavconvert.to_vacuum_points 转真空，只用宿主公开函数），DB 一律短会话（ST-1 同纪律）。
-"""
+'specphot.meta — API-1 (first-screen meta) / API-5 (curve point sets) / API-6 (health) / API-8 (E(B−V) lookup by coordinates). API-4\'s not-yet-due placeholder was removed with P3 slice 2 (the real implementation moved to lines_api.py\'s POST /line; API-2=photometry.py and API-3=continuum_api.py follow the same precedent). In-catalog spectrum loading goes through reader.load_catalog_spectrum: this file is only responsible for assembling "Spectrum record + file" into a payload equivalent to the host\'s GET /api/spectra/<id> (string-row cleaning + wavconvert.to_vacuum_points to vacuum, using only the host\'s public functions), always with short DB sessions (the ST-1 discipline).'
 import json
 import os
 import time
@@ -28,18 +20,13 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 SPECTRA_DIR_PREFIX = os.path.join(PROJECT_ROOT, 'catadata', 'spectra') + os.sep
 
 
-# ─── 库内谱 payload 装配（等价宿主 routes/spectra.py 的 GET 路径） ──────
+# The in-catalog spectrum payload assembly (equivalent to the host routes/spectra.py's GET path)
 
 def _read_spectrum_payload(rec):
-    """Spectrum 记录 → {'meta': rec.to_dict(), 'data': <清洗+转真空后的文件 JSON>}。
-
-    与宿主 GET 同两步：① float() 清洗数据行（口径同 _coerce_spec_data，
-    这里不重数 n_dropped —— reader 的 V-3 计数面向原始行，GET 路径本就已清洗）；
-    ② wavconvert.to_vacuum_points 按 wavelength_type 转真空（F-79① 的唯一换算点）。
-    """
+    "Spectrum record → {'meta': rec.to_dict(), 'data': <清洗+转真空后的文件 JSON>}. The same two steps as the host's GET: ① float() cleaning of data rows (the same convention as _coerce_spec_data; the n_dropped count is not re-tallied here — reader's V-3 count targets raw rows, and the GET path is already cleaned); ② wavconvert.to_vacuum_points converts to vacuum per wavelength_type (the sole conversion point of F-79①)."
     path = os.path.normpath(os.path.join(PROJECT_ROOT, rec.file_path))
     if not path.startswith(SPECTRA_DIR_PREFIX) or not os.path.exists(path):
-        raise SpecLoadError('E-01', f'光谱文件缺失: {rec.file_path}', status=404)
+        raise SpecLoadError('E-01', f"Spectrum file missing: {rec.file_path}", status=404)
     with open(path, encoding='utf-8') as f:
         data = json.load(f)
     for obj in data.values():
@@ -61,12 +48,12 @@ def _read_spectrum_payload(rec):
 
 
 def load_spectrum_by_id(spectrum_id):
-    """库内谱 → LoadedSpectrum（含源记录）；不存在/不可读 ⇒ SpecLoadError(E-01)。"""
+    'In-catalog spectrum → LoadedSpectrum (with the source record); missing/unreadable ⇒ SpecLoadError(E-01).'
     sess = get_session()
     try:
         rec = sess.query(Spectrum).filter(Spectrum.id == spectrum_id).first()
         if rec is None:
-            raise SpecLoadError('E-01', f'光谱 {spectrum_id} 不存在', status=404)
+            raise SpecLoadError('E-01', f"Spectrum {spectrum_id} does not exist", status=404)
         t = sess.query(Transient).filter(Transient.id == rec.transient_id).first()
         source_record = None
         if t is not None:
@@ -78,10 +65,10 @@ def load_spectrum_by_id(spectrum_id):
     return load_catalog_spectrum(payload, source_record=source_record)
 
 
-# ─── API-1：首屏 meta ─────────────────────────────────────────────────
+# API-1: the first-screen meta
 
 def _bands_payload():
-    """全部波段 + 曲线登记口径（DB 短会话；curve_kind 走代码侧 registry，M-1）。"""
+    'All bands + curve registration conventions (DB short session; curve_kind goes through the code-side registry, M-1).'
     sess = get_session()
     try:
         rows = sess.query(FilterDef).order_by(FilterDef.wavelength).all()
@@ -110,8 +97,7 @@ def _bands_payload():
 
 
 def _n_catalog_anchors(transient_id):
-    """可配对锚点数（anchor_origin='catalog'）：该源有曲线波段内的非上限、
-    未丢弃星等点。F-24 的时刻配对由 photometry 切片细化，这里只给首屏计数。"""
+    "The number of pairable anchors (anchor_origin='catalog'): non-upper-limit, non-discarded magnitude points within the bands of this source that have curves. F-24's time pairing is refined by the photometry slice; this only gives the first-screen count."
     if not transient_id:
         return 0
     sess = get_session()
@@ -129,7 +115,7 @@ def _n_catalog_anchors(transient_id):
 
 @specphot_bp.route('/meta', methods=['GET'])
 def meta():
-    """API-1：可用波段 + curve_coverage + 注册表版本；带 spectrum_id 时追加谱级口径。"""
+    'API-1: available bands + curve_coverage + registry version; with spectrum_id, the spectrum-level conventions are appended.'
     bands, coverage = _bands_payload()
     body = {'spec_phot_version': SPEC_PHOT_VERSION, 'warnings': [],
             'bands': bands, 'curve_coverage': coverage,
@@ -157,7 +143,7 @@ def meta():
     return jsonify(body)
 
 
-# ─── API-5：曲线点集 + 登记口径 ────────────────────────────────────────
+# API-5: curve point sets + the registration convention
 
 @specphot_bp.route('/curve/<filter_id>', methods=['GET'])
 def curve(filter_id):
@@ -170,11 +156,11 @@ def curve(filter_id):
     finally:
         sess.close()
     if rec is None:
-        return _err('bad_request_state', f'未知波段: {filter_id}',
+        return _err('bad_request_state', f"Unknown band: {filter_id}",
                     400, reason='curve_invalid')
     if not wl or not t:
         return _err('band_unusable',
-                    f'波段 {filter_id} 无透射曲线（该波段走 E-04/mono 路径）',
+                    f"Band {filter_id} has no transmission curve (this band goes through the E-04/mono path)",
                     400, reason='curve_missing')
     return jsonify({'spec_phot_version': SPEC_PHOT_VERSION, 'warnings': [],
                     'filter_id': filter_id, 'wavelength': wavelength,
@@ -192,13 +178,13 @@ def health():
                     'cache': cache_stats()})
 
 
-# ─── API-8：按坐标查 E(B−V)（A-8：全站第一个按坐标的消光端点） ─────────
+# API-8: E(B−V) lookup by coordinates (A-8: the site's first coordinate-based extinction endpoint)
 
 @specphot_bp.route('/ebv', methods=['POST'])
 def ebv():
     body = request.get_json(force=True, silent=True)
     if not isinstance(body, dict):
-        return _err('bad_request_state', '请求体应为 JSON 对象',
+        return _err('bad_request_state', 'The request body should be a JSON object',
                     400, reason='bad_coordinates')
     try:
         ra = coords.parse_ra(body.get('ra'))
@@ -207,12 +193,11 @@ def ebv():
         ra = dec = None
     if ra is None or dec is None:
         return _err('bad_request_state',
-                    '坐标无法解析（示例：ra="12:34:56.7", dec="-05:06:07"，'
-                    '或十进制度 ra=188.7362, dec=-5.102）',
+                    'Coordinates cannot be parsed (examples: ra="12:34:56.7", dec="-05:06:07", or decimal degrees ra=188.7362, dec=-5.102)',
                     400, reason='bad_coordinates')
 
-    # ST-15：首次调用触发尘埃图惰性装载（冷启动可达数秒，只回显不中断）；
-    # 装载失败/图不可用 ⇒ 200 + available=false + CA-23，不 500、不重试（A-8/ST-11）
+    # ST-15: the first call triggers the dust map's lazy loading (a cold start can take seconds; echoed only, never interrupting);
+    # load failure/map unavailable ⇒ 200 + available=false + CA-23, never 500, never retried (A-8/ST-11)
     was_cold = extinction._csfd_query is None and extinction._import_error is None
     t0 = time.perf_counter()
     try:
@@ -220,18 +205,17 @@ def ebv():
         if not st['available']:
             raise _DustUnavailable(st.get('error'))
         value = extinction.get_ebv(ra, dec)
-    except Exception as e:  # noqa: BLE001 - 装载/查询失败一律降级，不外泄 traceback
+    except Exception as e:  # noqa: BLE001 - load/query failures always degrade, never leaking a traceback
         err_msg = e.msg if isinstance(e, _DustUnavailable) else type(e).__name__
         return jsonify({'spec_phot_version': SPEC_PHOT_VERSION,
                         'available': False, 'ebv': None, 'rv': 3.1, 'law': 'P92',
                         'alambda_ref': None, 'cold_start_ms': 0,
                         'detail': err_msg,
                         'warnings': [{'code': 'CA-23',
-                                      'message': f'尘埃图不可用（{err_msg}），'
-                                                 '银河消光只能按未改正出数'}]})
+                                      'message': f"Dust map unavailable ({err_msg}); Galactic extinction can only be reported as uncorrected"}]})
     cold_ms = int((time.perf_counter() - t0) * 1000) if was_cold else 0
 
-    # alambda_ref：V 带的 A_λ = E(B−V) × k(λ_V)，k 走宿主 dust_coeff（P92）
+    # alambda_ref: the V band's A_λ = E(B−V) × k(λ_V), with k through the host's dust_coeff (P92)
     alambda_ref = None
     sess = get_session()
     try:

@@ -1,23 +1,4 @@
-"""API-9 (S4): API-8 同参数的文件形式 —— **同一批数据、两种渲染**（F-56：
-内部只调一次 `compare.run`，CSV 与 JSON 两条通路只做序列化）。
-
-GET query 编码（docs/TECHNICAL.md 留注）：`curves` / `sources` 各为一个
-URL 编码的 JSON 数组串，元素形状与 API-8 请求体逐项相同；
-`include_measured` 取 `0`/`1`（缺省 `1`）。配额与结构校验直接复用
-`compare.validate_request`（Q-8/A-6 同口径）。
-
-CSV 列序（§4.3）：见 `COLUMNS`。注释头（F-41'）以引擎 CLI 注释头为模板
-（`template/band/mode/z/stretch` + `DM/peak/relocated`），之上只补引擎
-没有的六项：`transient_id`、`align`/`align_reference_epoch`（POS-8：宿主
-只有"逐曲线时间原点"这一个控件，没有 align 模式，故 align 恒为
-`time_origin`）、`mu_engine`/`mu_catalog`/`mu_delta` 及成因、
-`domain.state`+`reasons`、`epoch_answered`。
-
-F-57'：`time_origin_mjd`/`time_origin_kind` 每条曲线一组 —— 模板曲线取
-`time_origin`（用户基准优先，其次模板零点的绝对 MJD）；源曲线（measured /
-kcorrected-measured）共用该源的目录 t0（kind=event-t0），逐源性原样带出。
-上限点单列、不入表（F-06' 口径），其计数写进该曲线的 counts 注释行。
-"""
+'API-9 (S4): the file form of API-8\'s parameters — **the same batch of data, two renderings** (F-56: internally calling `compare.run` only once, with the CSV and JSON paths doing serialization only). GET query encoding (a note left in docs/TECHNICAL.md): `curves` / `sources` are each one URL-encoded JSON array string, with element shapes identical item by item to API-8\'s request body; `include_measured` takes `0`/`1` (default `1`). Quota and structure validation directly reuse `compare.validate_request` (the same conventions as Q-8/A-6). The CSV column order (§4.3): see `COLUMNS`. The comment header (F-41\') takes the engine CLI comment header as its template (`template/band/mode/z/stretch` + `DM/peak/relocated`), adding on top only the six items the engine lacks: `transient_id`, `align`/`align_reference_epoch` (POS-8: the host has only the "per-curve time origin" control and no align mode, so align is always `time_origin`), `mu_engine`/`mu_catalog`/`mu_delta` and their causes, `domain.state`+`reasons`, and `epoch_answered`. F-57\': `time_origin_mjd`/`time_origin_kind` one group per curve — template curves take `time_origin` (the user reference first, otherwise the template zero\'s absolute MJD); source curves (measured / kcorrected-measured) share that source\'s catalog t0 (kind=event-t0), carried out per source as-is. Upper-limit points are listed separately, never into the table (F-06\'\' convention), with their counts written into that curve\'s counts comment line.'
 
 from __future__ import annotations
 
@@ -27,7 +8,7 @@ from pathlib import Path
 from . import compare as tl_compare
 from . import engine, predict as tl_predict
 
-#: §4.3 列序（19 列；改动即契约变更，T-40 逐项勾全）
+# : §4.3's column order (19 columns; any change is a contract change, T-40 checks each)
 COLUMNS = [
     "time_obs_days", "time_obs_s", "time_origin_mjd", "time_origin_kind",
     "mag_AB", "mag_AB_err", "M_abs_AB", "K_mag", "mu_engine", "mu_delta",
@@ -40,7 +21,7 @@ FORMAT_TAG = "ajst-tmplib-export-1"
 
 
 def parse_query(args) -> dict:
-    """GET query → API-8 同款 req（Q-8 配额/结构校验复用 compare）。"""
+    'GET query → the same req as API-8 (Q-8 quota/structure validation reused from compare).'
     body = {}
     for key in ("curves", "sources"):
         raw = args.get(key)
@@ -51,13 +32,13 @@ def parse_query(args) -> dict:
         except ValueError:
             raise tl_predict.TLError(
                 "TL_INCONSISTENT_ARGS", 400,
-                f"{key} 必须是 URL 编码的 JSON 数组串（元素形状同 API-8 请求体）")
+                f"{key} must be a URL-encoded JSON array string (elements have the same shape as the API-8 request body)")
     body["include_measured"] = args.get("include_measured", "1") not in ("0", "false")
     return tl_compare.validate_request(body)
 
 
 def _fmt(v):
-    """注释头里的标量：None → '-'；float → %.6g；其余 str。"""
+    "Scalars in the comment header: None → '-'; float → %.6g; otherwise str."
     if v is None:
         return "-"
     if isinstance(v, float):
@@ -66,7 +47,7 @@ def _fmt(v):
 
 
 def _peak(times, mags):
-    """CLI 头第二行的 peak：最亮点及其 t_obs（d）；全空 → (None, None)。"""
+    "The peak of the CLI header's second line: the brightest point and its t_obs (d); all empty → (None, None)."
     best, best_t = None, None
     for t, m in zip(times, mags):
         if m is None:
@@ -88,7 +69,7 @@ def _mu_fields(curve):
 
 
 def _origin_fields(curve, source_origins):
-    """(time_origin_mjd, kind, align_reference_epoch)。F-57' 逐曲线一组。"""
+    "(time_origin_mjd, kind, align_reference_epoch). One group per curve for F-57'."
     kind = curve.get("kind")
     if kind == "template-prediction":
         to = curve.get("time_origin") or {}
@@ -104,7 +85,7 @@ def _origin_fields(curve, source_origins):
 def _curve_comments(i, curve, *, peak_mag, peak_t, answered, total,
                     to_mjd, to_kind, align_epoch, mu_eng, mu_cat, mu_d, mu_cause,
                     extra=None):
-    """F-41' 注释头：CLI 两行模板 + 六项补充（逐项一行，T-40 逐项勾全）。"""
+    "F-41''s comment header: the CLI's two-line template + six supplements (one line per item, T-40 checks each)."
     dom = curve.get("domain") or {}
     reasons = ";".join(dom.get("reasons") or []) or "-"
     tid = curve.get("template_id") or "-"
@@ -137,7 +118,7 @@ def _template_rows(curve):
         curve.get("band"), curve.get("mode"), curve.get("z"),
         curve.get("relocated"),
         meta.get("band_trust"), meta.get("absolute_mag_reference"),
-        None,  # extinction_mag 是逐点数组，逐行取（见下）
+        None,  # extinction_mag is a per-point array, taken row by row (see below)
         meta.get("sed_extrapolated_fraction"),
         meta.get("sed_beyond_coverage_fraction"),
     ]
@@ -160,16 +141,12 @@ def _template_rows(curve):
 
 def run_export(req: dict, *, source_data: dict, catalogs: dict,
                rows_hashes: dict, source_origins: dict, root=None) -> dict:
-    """F-56：调一次 compare.run，产出 {comments, columns, rows} 单一中间表。
-
-    `source_origins`: transient_id -> {'value_mjd', 'kind'}（路由层用已关闭
-    session 的目录 t0 构造，ST-1）。
-    """
+    "F-56: call compare.run once, producing the single intermediate table {comments, columns, rows}. `source_origins`: transient_id -> {'value_mjd', 'kind'} (built by the route layer from the catalog t0 of an already-closed session, ST-1)."
     result = tl_compare.run(req, source_data=source_data, catalogs=catalogs,
                             rows_hashes=rows_hashes,
                             root=Path(root) if root is not None else None)
     comments = [
-        f"ajst-tmplib export ({FORMAT_TAG}; API-9 = API-8 同批数据的文件渲染, F-56)",
+        f"ajst-tmplib export ({FORMAT_TAG}; API-9 = file rendering of the same batch of data as API-8, F-56)",
         f"engine {result['provenance'].get('engine_version')} "
         f"code_sha256={str(result['provenance'].get('engine_code_sha256'))[:12]} "
         f"cosmology={result['provenance'].get('cosmology')}",
@@ -197,7 +174,7 @@ def run_export(req: dict, *, source_data: dict, catalogs: dict,
                 to_mjd=to_mjd, to_kind=to_kind, align_epoch=align_epoch,
                 mu_eng=mu_eng, mu_cat=mu_cat, mu_d=mu_d, mu_cause=mu_cause))
             continue
-        # measured / kcorrected-measured：探测点入行；上限单列（F-06'）
+        # measured / kcorrected-measured: detected points enter rows; upper limits in their own column (F-06')
         pts = curve.get("points") or {}
         dets = pts.get("detections") or []
         counts = curve.get("counts") or {}
@@ -225,10 +202,7 @@ def run_export(req: dict, *, source_data: dict, catalogs: dict,
         if kcorr:
             total += len(pts.get("failed") or []) + len(pts.get("clipped") or [])
         extra = [
-            f"curve[{i}] counts detections={counts.get('detections', len(dets))} "
-            f"upper_limits={counts.get('upper_limits', 0)}（上限单列不入本表, F-06'） "
-            f"discard={counts.get('discard', 0)} clipped={counts.get('clipped', 0)} "
-            f"failed={counts.get('failed', 0)}",
+            f"curve[{i}] counts detections={counts.get('detections', len(dets))} upper_limits={counts.get('upper_limits', 0)} (upper limits are listed separately and do not enter this table, F-06') discard={counts.get('discard', 0)} clipped={counts.get('clipped', 0)} failed={counts.get('failed', 0)}",
         ]
         comments.extend(_curve_comments(
             i, curve, peak_mag=peak_mag, peak_t=peak_t,
@@ -248,7 +222,7 @@ def run_export(req: dict, *, source_data: dict, catalogs: dict,
 
 
 def _cell(v):
-    """CSV 单元：None → 空；float → repr（round-trip 精确，T-17 重解析互比）。"""
+    'CSV cells: None → empty; float → repr (round-trip exact, compared by re-parsing per T-17).'
     if v is None:
         return ""
     if isinstance(v, float):
@@ -265,7 +239,7 @@ def render_csv(table: dict) -> str:
 
 
 def render_json(table: dict) -> dict:
-    """与 CSV 同一张中间表的 JSON 形态（F-56：不重算，只序列化）。"""
+    'The JSON form of the same intermediate table as the CSV (F-56: no recomputation, serialization only).'
     return {
         "code": "TL_OK",
         "format": table["format"],

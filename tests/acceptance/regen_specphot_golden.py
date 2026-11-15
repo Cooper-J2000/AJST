@@ -1,17 +1,4 @@
-"""specphot golden 基线重建脚本（非 pytest 收集件，文件名不以 test_ 开头）。
-
-用途：每个期次（P1b/P2/…）收口、数值口径冻结时，对**当期代码**实跑四个
-golden 请求并重写 tests/acceptance/golden_specphot_p1/*.json，作为下一期
-恒等判据（T-75① 同族）的比较基准。
-
-用法（在代码仓库根执行）：
-  cd <代码仓库根>
-  set -a && source ~/.config/ajst.env && set +a
-  AJST_PYTHON=<conda env>/bin/python tests/acceptance/regen_specphot_golden.py
-
-注意：重建前必须确认当期全部 T-* 绿；重建后跑 run_all.sh -k specphot 验证
-基线测试自洽。只读计算，不写库、不落盘（golden JSON 除外）。
-"""
+"The specphot golden baseline regeneration script (not a pytest-collected file; the filename does not start with test_). Purpose: at each phase's (P1b/P2/…) close, when the numeric conventions freeze, actually run the four golden requests against **the current phase's code** and rewrite tests/acceptance/golden_specphot_p1/*.json, as the comparison baseline for the next phase's identity criterion (T-75①' family). Usage (from the code repository root): cd <code repository root>; set -a && source ~/.config/ajst.env && set +a; AJST_PYTHON=<conda env>/bin/python tests/acceptance/regen_specphot_golden.py. Note: before regenerating, confirm all of the current phase's T-* are green; after regenerating, run run_all.sh -k specphot to verify the baseline tests' self-consistency. Read-only computation, no database writes, nothing written to disk (except the golden JSON)."
 import json
 import os
 import sys
@@ -34,7 +21,7 @@ def _login(c):
 
 def main():
     sys.path.insert(0, HERE)
-    from test_l1_specphot_p1b_baseline import _golden_requests   # 请求真源在基线测试
+    from test_l1_specphot_p1b_baseline import _golden_requests   # The ground truth for requests lives in the baseline tests
     app = create_app()
     app.config['TESTING'] = True
     c = app.test_client()
@@ -47,7 +34,7 @@ def main():
         with open(os.path.join(OUT, name + '.json'), 'w', encoding='utf-8') as f:
             json.dump(r.get_json(), f, ensure_ascii=False, sort_keys=True)
         print(f'regenerated {name}.json')
-    print('done — 记得跑 run_all.sh -k specphot 验证基线自洽')
+    print('done — remember to run run_all.sh -k specphot to verify baseline self-consistency')
 
 
 if __name__ == '__main__':

@@ -1,11 +1,4 @@
-"""宿主星系拟合接口（pcigale / prospector 双引擎）
-GET    /api/hostfit/config                — 按引擎分的默认配置/可用波段（公开）
-POST   /api/hostfit/jobs                  — 提交拟合任务（需登录，config.engine 选引擎）
-GET    /api/hostfit/jobs?transient_id=    — 任务列表（公开）
-GET    /api/hostfit/jobs/<id>             — 任务详情（公开，含 parameters）
-GET    /api/hostfit/jobs/<id>/files/<kind>— 产物（results | sed_png | best_model | corner | log）
-DELETE /api/hostfit/jobs/<id>             — 删除任务（仅管理员）
-"""
+'Host-galaxy fitting endpoints (pcigale / prospector dual engine). GET /api/hostfit/config — default configuration/available bands per engine (public). POST /api/hostfit/jobs — submit a fitting job (login required; config.engine selects the engine). GET /api/hostfit/jobs?transient_id= — job list (public). GET /api/hostfit/jobs/<id> — job details (public, with parameters). GET /api/hostfit/jobs/<id>/files/<kind> — products (results | sed_png | best_model | corner | log). DELETE /api/hostfit/jobs/<id> — delete a job (admins only)'
 import os
 
 from flask import Blueprint, jsonify, request, abort, send_file
@@ -20,10 +13,7 @@ _engine_versions_cache = None
 
 
 def _engine_versions():
-    """两引擎的安装版本（importlib.metadata；未安装/不可用的引擎省略该键）。
-
-    结果进程内缓存：版本不随请求变化，避免每次 config 请求都扫 metadata。
-    """
+    'Installed versions of the two engines (importlib.metadata; unavailable engines omit the key). Results cached in-process: versions do not change per request, avoiding a metadata scan on every config request.'
     global _engine_versions_cache
     if _engine_versions_cache is not None:
         return _engine_versions_cache
@@ -45,26 +35,26 @@ _FILE_KINDS = {
     'corner':     ('corner.png', 'image/png', False),
     'log':        ('run.log', 'text/plain', False),
 }
-# prospector 的 results 在 job_dir 根下（results.txt），pcigale 的在 out/ 下；
-# job_file 统一按 extra_data.files 里登记的相对路径取，_FILE_KINDS 仅留作
-# mimetype/下载方式元数据（路径以登记为准，见 job_file）。
+# prospector's results are at the job_dir root (results.txt), pcigale's under out/;
+# job_file uniformly takes the relative path registered in extra_data.files, with _FILE_KINDS kept only as
+# mimetype/download-method metadata (the registered path is authoritative, see job_file).
 
 _DEFAULTS = {
     'tau_main': [1000, 3000, 5000],
-    # age_main 默认须覆盖到宇宙年龄量级：pcigale 的 χ² 归一按绝对误差加权，
-    # 网格全是年轻模型时最暗波段（如 NUV）会钉死整体缩放，导致质量量级失真
-    # 且 χ² 很差（2026-09-18 hostfit_32 排查）。超过宇宙年龄的模型 pcigale
-    # 自动置 NaN，高红移下安全。
+    # age_main's default must cover to the universe's age: pcigale normalizes χ² by absolute-error weighting,
+    # and when the grid is all young models the faintest band (e.g. NUV) pins the overall scaling, distorting the mass scale
+    # with a terrible χ² (the 2026-09-18 hostfit_32 investigation). Models exceeding the universe's age are
+    # set to NaN automatically by pcigale, safe at high redshift.
     'age_main': [100, 1000, 5000, 13000],
     'Av_ISM': [0.0, 0.3, 1.0],
     'z_min': 0.0, 'z_max': 2.0, 'z_step': 0.05,
 }
 _MODULES_BASE = 'sfhdelayed+bc03+dustatt_modified_CF00+redshifting'
-# 网页端可勾选的可选模块（config 键 → pcigale 模块名）
+# The frontend-tickable optional modules (config key → pcigale module name)
 _OPTIONAL_MODULES = {'use_nebular': 'nebular', 'use_dl2014': 'dl2014'}
 
-# prospector 默认配置（先验: mass[M☉] LogUniform / tau[Gyr] LogUniform /
-# tage[Gyr]、dust2[5500Å 光学深度]、logzsol TopHat）
+# prospector's default configuration (priors: mass[M☉] LogUniform / tau[Gyr] LogUniform /
+# tage[Gyr], dust2[5500Å optical depth], logzsol TopHat)
 _PROSPECTOR_DEFAULTS = {
     'priors': {
         'mass': [1e8, 1e12],
@@ -78,9 +68,9 @@ _PROSPECTOR_DEFAULTS = {
     'emcee': {'nwalkers': 32, 'niter': 3000, 'nburn': 500},
     'z_min': 0.0, 'z_max': 2.0,
 }
-_PROSPECTOR_OPTIONAL = {'use_nebular': 'nebular（星云发射线+连续谱）',
-                        'use_duste': 'dust_emission（尘埃红外再辐射）',
-                        'use_igm': 'IGM 吸收（默认开）'}
+_PROSPECTOR_OPTIONAL = {'use_nebular': 'nebular (nebular emission lines + continuum)',
+                        'use_duste': 'dust_emission (infrared dust re-emission)',
+                        'use_igm': 'IGM absorption (on by default)'}
 _PROSPECTOR_SAMPLERS = ('dynesty', 'emcee')
 _DYNESTY_NLIVE_MAX = 500
 _DYNESTY_NLIVE_MIN = 10
@@ -130,10 +120,7 @@ def _job_detail(row):
 
 @hostfit_bp.route('/config', methods=['GET'])
 def get_config():
-    """按引擎分的默认配置 + 可用波段列表。
-
-    pcigale 可用波段 = 有 pcigale_name；prospector 可用波段 = 有透过率曲线。
-    """
+    'Default configuration + available band list per engine. pcigale available bands = has pcigale_name; prospector available bands = has a transmission curve.'
     sess = get_session()
     try:
         all_filters = sess.query(FilterDef).all()
@@ -154,13 +141,10 @@ def get_config():
 
 
 def _validate_photometry(config, sess, engine, errors):
-    """两引擎共用的测光点校验。返回 invalid_points（非空即 400）。
-
-    pcigale 查 pcigale_name，prospector 查透过率曲线存在性。
-    """
+    'Photometric-point validation shared by the two engines. Returns invalid_points (non-empty means 400). pcigale checks pcigale_name; prospector checks transmission-curve existence.'
     photometry = config.get('photometry')
     if not isinstance(photometry, list) or not photometry:
-        errors.append('photometry 必须是非空数组 [{band, mag, mag_err, mag_sys, source}]')
+        errors.append('photometry must be a non-empty array [{band, mag, mag_err, mag_sys, source}]')
         photometry = []
 
     filters = {f.id: f for f in sess.query(FilterDef).all()}
@@ -168,7 +152,7 @@ def _validate_photometry(config, sess, engine, errors):
     seen_bands = set()
     for i, p in enumerate(photometry):
         if not isinstance(p, dict):
-            invalid_points.append({'index': i, 'reason': '不是对象'})
+            invalid_points.append({'index': i, 'reason': 'Not an object.'})
             continue
         band = p.get('band')
         filt = filters.get(band)
@@ -176,42 +160,40 @@ def _validate_photometry(config, sess, engine, errors):
             usable = filt is not None and _filter_has_curve(filt)
             if not usable:
                 invalid_points.append({'index': i, 'band': band,
-                                       'reason': '波段无透过率曲线'
-                                                 '（不支持 prospector 拟合）'})
+                                       'reason': 'Band has no transmission curve (prospector fitting not supported)'})
                 continue
         else:
             pcg = (filt.extra_data or {}).get('pcigale_name') if filt else None
             if not pcg:
                 invalid_points.append({'index': i, 'band': band,
-                                       'reason': '波段无 pcigale_name'
-                                                 '（不支持 pcigale 拟合）'})
+                                       'reason': 'Band has no pcigale_name (pcigale fitting not supported)'})
                 continue
         try:
             float(p.get('mag'))
         except (TypeError, ValueError):
-            invalid_points.append({'index': i, 'band': band, 'reason': 'mag 缺失/非法'})
+            invalid_points.append({'index': i, 'band': band, 'reason': 'mag missing/invalid'})
             continue
         mag_sys = p.get('mag_sys')
         if isinstance(mag_sys, str):
             mag_sys = mag_sys.strip().lower()
         if mag_sys not in _MAG_SYSTEMS:
             invalid_points.append({'index': i, 'band': band,
-                                   'reason': f'mag_sys 非法: {p.get("mag_sys")!r}'})
+                                   'reason': f"Invalid mag_sys: {p.get('mag_sys')!r}"})
             continue
         if p.get('mag_err') is not None:
             try:
                 float(p['mag_err'])
             except (TypeError, ValueError):
-                invalid_points.append({'index': i, 'band': band, 'reason': 'mag_err 非法'})
+                invalid_points.append({'index': i, 'band': band, 'reason': 'Invalid mag_err'})
                 continue
         seen_bands.add(band)
     if len(seen_bands) < 4:
-        errors.append(f'有效测光波段不足 4 个（当前 {len(seen_bands)} 个）')
+        errors.append(f"Fewer than 4 valid photometric bands (currently {len(seen_bands)})")
     return invalid_points
 
 
 def _validate_prospector(config, errors):
-    """prospector 引擎专属校验（sampler/采样参数上限/priors 范围/photoz z 区间）。"""
+    'prospector-engine-specific validation (sampler/sampling parameter caps/priors ranges/photoz z interval).'
     mode = config.get('mode', 'fixed')
     if mode == 'photoz':
         try:
@@ -220,11 +202,11 @@ def _validate_prospector(config, errors):
                 raise ValueError
             config['z_min'], config['z_max'] = z_min, z_max
         except (KeyError, TypeError, ValueError):
-            errors.append("mode='photoz' 时需合法 z_min/z_max（z_max > z_min >= 0）")
+            errors.append("mode='photoz' requires valid z_min/z_max (z_max > z_min >= 0)")
 
     sampler = config.get('sampler') or 'dynesty'
     if sampler not in _PROSPECTOR_SAMPLERS:
-        errors.append(f"sampler 必须为 {('/'.join(_PROSPECTOR_SAMPLERS))}")
+        errors.append(f"sampler must be one of {'/'.join(_PROSPECTOR_SAMPLERS)}")
         sampler = 'dynesty'
     config['sampler'] = sampler
 
@@ -235,8 +217,7 @@ def _validate_prospector(config, errors):
             if not (_DYNESTY_NLIVE_MIN <= nlive <= _DYNESTY_NLIVE_MAX):
                 raise ValueError
         except (TypeError, ValueError):
-            errors.append(f'dynesty.nlive 必须为 {_DYNESTY_NLIVE_MIN}~'
-                          f'{_DYNESTY_NLIVE_MAX} 的整数')
+            errors.append(f"dynesty.nlive must be an integer in {_DYNESTY_NLIVE_MIN}~{_DYNESTY_NLIVE_MAX}")
             nlive = _PROSPECTOR_DEFAULTS['dynesty']['nlive']
         config['dynesty'] = {'nlive': nlive}
     else:
@@ -252,15 +233,13 @@ def _validate_prospector(config, errors):
                     and 0 <= nburn < niter):
                 raise ValueError
         except (TypeError, ValueError):
-            errors.append(f'emcee 参数非法（nwalkers {_EMCEE_NWALKERS_MIN}~'
-                          f'{_EMCEE_NWALKERS_MAX}，niter {_EMCEE_NITER_MIN}~'
-                          f'{_EMCEE_NITER_MAX}，0 <= nburn < niter）')
+            errors.append(f"Invalid emcee parameters (nwalkers {_EMCEE_NWALKERS_MIN}~{_EMCEE_NWALKERS_MAX}, niter {_EMCEE_NITER_MIN}~{_EMCEE_NITER_MAX}, 0 <= nburn < niter)")
             nwalkers, niter, nburn = dft['nwalkers'], dft['niter'], dft['nburn']
         config['emcee'] = {'nwalkers': nwalkers, 'niter': niter, 'nburn': nburn}
 
     priors = config.get('priors') or {}
     if not isinstance(priors, dict):
-        errors.append('priors 必须是对象 {参数名: [lo, hi]}')
+        errors.append('priors must be an object {参数名: [lo, hi]}')
         priors = {}
     dft_pr = _PROSPECTOR_DEFAULTS['priors']
     out_priors = {}
@@ -274,29 +253,25 @@ def _validate_prospector(config, errors):
             if not (lo < hi and hi > 0):
                 raise ValueError
         except (TypeError, ValueError, IndexError):
-            errors.append(f'priors.{name} 必须为 [lo, hi] 且 lo < hi、hi > 0')
+            errors.append(f"priors.{name} must be [lo, hi] with lo < hi and hi > 0")
             out_priors[name] = list(dft)
             continue
         out_priors[name] = [lo, hi]
     config['priors'] = out_priors
 
-    # 可选组件开关（nebular / duste / igm）；igm 缺省开
+    # Optional component switches (nebular / duste / igm); igm on by default
     config['use_nebular'] = bool(config.get('use_nebular'))
     config['use_duste'] = bool(config.get('use_duste'))
     config['use_igm'] = bool(config.get('use_igm', True))
 
 
 def _validate(payload, sess):
-    """校验提交体，返回 (config, error_response)。
-
-    payload = {transient_id, config: {...}}；config 也可平铺（兼容）。
-    config.engine ∈ pcigale | prospector（缺省 pcigale）。
-    """
+    'Validate the submission body, return (config, error_response). payload = {transient_id, config: {...}}; config may also be flat (compatibility). config.engine ∈ pcigale | prospector (default pcigale).'
     transient_id = payload.get('transient_id')
     if not transient_id:
-        abort(400, description='缺少 transient_id')
+        abort(400, description='Missing transient_id')
     if sess.get(Transient, transient_id) is None:
-        abort(404, description=f'暂现源不存在: {transient_id}')
+        abort(404, description=f"Transient does not exist: {transient_id}")
 
     config = payload.get('config')
     if not isinstance(config, dict):
@@ -305,12 +280,11 @@ def _validate(payload, sess):
     errors = []
     engine = config.get('engine') or 'pcigale'
     if engine not in hostfit_jobs.ENGINES:
-        return None, (jsonify({'error': f'未知拟合引擎: {engine!r}'
-                                        f'（可选: {"/".join(hostfit_jobs.ENGINES)}）'}), 400)
+        return None, (jsonify({'error': f"Unknown fitting engine: {engine!r} (options: {'/'.join(hostfit_jobs.ENGINES)})"}), 400)
 
     mode = config.get('mode', 'fixed')
     if mode not in ('fixed', 'photoz'):
-        errors.append("mode 必须为 'fixed' 或 'photoz'")
+        errors.append("mode must be 'fixed' or 'photoz'")
 
     if mode == 'fixed':
         z = config.get('redshift')
@@ -319,7 +293,7 @@ def _validate(payload, sess):
             if z <= 0:
                 raise ValueError
         except (TypeError, ValueError):
-            errors.append("mode='fixed' 时 redshift 必填且 > 0")
+            errors.append("mode='fixed' requires redshift, which must be > 0")
 
     if engine == 'pcigale':
         grid = config.get('grid') or {}
@@ -327,7 +301,7 @@ def _validate(payload, sess):
             vals = grid.get(key)
             if (not isinstance(vals, list) or not vals
                     or any(not isinstance(v, (int, float)) for v in vals)):
-                errors.append(f'grid.{key} 必须是非空数值数组')
+                errors.append(f"grid.{key} must be a non-empty numeric array")
         if mode == 'photoz':
             try:
                 z_min, z_max = float(grid['z_min']), float(grid['z_max'])
@@ -335,22 +309,21 @@ def _validate(payload, sess):
                 if not (z_max > z_min >= 0) or z_step <= 0:
                     raise ValueError
             except (KeyError, TypeError, ValueError):
-                errors.append("mode='photoz' 时 grid 需含合法 z_min/z_max/z_step"
-                              '（z_max > z_min >= 0，z_step > 0）')
+                errors.append("mode='photoz' requires valid z_min/z_max/z_step in grid (z_max > z_min >= 0, z_step > 0)")
     else:
         _validate_prospector(config, errors)
 
     invalid_points = _validate_photometry(config, sess, engine, errors)
 
     if invalid_points:
-        return None, (jsonify({'error': '存在非法测光点',
+        return None, (jsonify({'error': 'There are invalid photometric points.',
                                'invalid_points': invalid_points}), 400)
     if errors:
-        return None, (jsonify({'error': 'config 非法', 'details': errors}), 400)
+        return None, (jsonify({'error': 'config is invalid.', 'details': errors}), 400)
     config['mode'] = mode
     config['engine'] = engine
     if engine == 'pcigale':
-        # 可选模块开关（nebular / dl2014），缺省关闭
+        # Optional module switches (nebular / dl2014), off by default
         for key in _OPTIONAL_MODULES:
             config[key] = bool(config.get(key))
     return config, None
@@ -396,7 +369,7 @@ def job_detail(job_id):
     try:
         row = sess.get(FittingResult, job_id)
         if row is None or row.model_name not in hostfit_jobs.MODEL_NAMES:
-            abort(404, description='任务不存在')
+            abort(404, description='Job not found')
         return jsonify(_job_detail(row))
     finally:
         sess.close()
@@ -405,27 +378,27 @@ def job_detail(job_id):
 @hostfit_bp.route('/jobs/<int:job_id>/files/<kind>', methods=['GET'])
 def job_file(job_id, kind):
     if kind not in _FILE_KINDS:
-        abort(404, description=f'未知文件类型: {kind}')
+        abort(404, description=f"Unknown file type: {kind}")
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
         if row is None or row.model_name not in hostfit_jobs.MODEL_NAMES:
-            abort(404, description='任务不存在')
+            abort(404, description='Job not found')
         transient_id = row.transient_id
         files = (row.extra_data or {}).get('files') or {}
     finally:
         sess.close()
     if kind not in files:
-        abort(404, description='该产物不存在（任务未完成或生成失败）')
-    # 相对路径以任务登记为准（pcigale 的 results/best_model 在 out/ 下，
-    # prospector 的 results.txt/corner.png 在 job_dir 根下）
+        abort(404, description='This product does not exist (the job is not finished or generation failed)')
+    # Relative paths follow the job's registration (pcigale's results/best_model are under out/,
+    # prospector's results.txt/corner.png at the job_dir root)
     _default_rel, mimetype, as_attachment = _FILE_KINDS[kind]
     rel = files[kind]
     if os.path.isabs(rel) or '..' in rel.split('/'):
-        abort(404, description='产物路径非法')
+        abort(404, description='Invalid product path')
     path = os.path.join(hostfit_jobs.job_dir(transient_id, job_id), rel)
     if not os.path.exists(path):
-        abort(404, description='文件已丢失')
+        abort(404, description='File is missing')
     return send_file(path, mimetype=mimetype,
                      as_attachment=as_attachment,
                      download_name=os.path.basename(rel))
@@ -436,6 +409,6 @@ def job_file(job_id, kind):
 def remove_job(job_id):
     ok, msg = hostfit_jobs.delete_job(job_id)
     if not ok:
-        code = 404 if msg == '任务不存在' else 400
+        code = 404 if msg == 'Job not found' else 400
         return jsonify({'error': msg}), code
     return jsonify({'status': 'ok', 'message': msg})

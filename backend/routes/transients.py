@@ -1,11 +1,4 @@
-"""
-暂现源 CRUD + 搜索/筛选
-GET    /api/transients          — 列表（支持 search, z_min, z_max, tag, page, per_page, sort, order）
-POST   /api/transients          — 新建
-GET    /api/transients/<id>     — 单源详情
-PUT    /api/transients/<id>     — 更新
-DELETE /api/transients/<id>     — 删除
-"""
+'Transient CRUD + search/filter. GET /api/transients — list (supports search, z_min, z_max, tag, page, per_page, sort, order). POST /api/transients — create. GET /api/transients/<id> — single-source details. PUT /api/transients/<id> — update. DELETE /api/transients/<id> — delete'
 from flask import Blueprint, request, jsonify
 from sqlalchemy import cast, String, or_, func, select, text
 from sqlalchemy.orm import defer
@@ -21,20 +14,20 @@ import extinction
 
 transients_bp = Blueprint('transients', __name__)
 
-# 支持排序的列（白名单）
+# Sortable columns (a whitelist)
 SORTABLE = {'id', 'ra', 'dec', 'redshift', 't0'}
 
-# 新建源 id 格式（与前端 create.js 的 pattern 一致）
+# The new-source id format (matching the frontend create.js's pattern)
 ID_PATTERN = re.compile(r'^[A-Za-z0-9]{1,32}$')
 
 
 def _escape_like(s):
-    """转义 LIKE/ILIKE 通配符（PostgreSQL 默认反斜杠转义）"""
+    'Escape LIKE/ILIKE wildcards (PostgreSQL defaults to backslash escaping)'
     return s.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
 
 def _float_arg(name):
-    """安全解析浮点查询参数：缺失/空/非法 → None"""
+    'Safely parse a float query parameter: missing/empty/invalid → None'
     raw = request.args.get(name)
     if raw is None or raw.strip() == '':
         return None
@@ -46,11 +39,11 @@ def _float_arg(name):
 
 @transients_bp.route('', methods=['GET'])
 def list_transients():
-    """搜索 / 筛选 / 分页 / 排序 列表"""
+    'Search / filter / pagination / sort list'
     sess = get_session()
     try:
         q = sess.query(Transient)
-        # --- 搜索 ---
+        # Search
         search = request.args.get('search', '').strip()
         if search:
             like = f'%{_escape_like(search)}%'
@@ -63,21 +56,21 @@ def list_transients():
                     Transient.trigger_instrument.ilike(like),
                 )
             )
-        # --- 红移范围 ---
+        # The redshift range
         z_min = _float_arg('z_min')
         z_max = _float_arg('z_max')
         if z_min is not None:
             q = q.filter(Transient.redshift >= z_min)
         if z_max is not None:
             q = q.filter(Transient.redshift <= z_max)
-        # --- 标签 ---
+        # Tags
         tag = request.args.get('tag', '').strip()
         if tag:
             q = q.filter(Transient.tags.contains([tag]))
         sub_tag = request.args.get('sub_tag', '').strip()
         if sub_tag:
             q = q.filter(Transient.sub_tag.contains([sub_tag]))
-        # --- T0 日期范围（UTC；日期型右端点含当天，即 < 次日 00:00） ---
+        # The T0 date range (UTC; a date-typed right endpoint includes that day, i.e. < the next day's 00:00)
         def _parse_t0_arg(raw, end_of_day=False):
             if not raw:
                 return None
@@ -96,7 +89,7 @@ def list_transients():
             q = q.filter(Transient.t0 >= t0_from)
         if t0_to is not None:
             q = q.filter(Transient.t0 < t0_to)
-        # --- RA/Dec 范围 ---
+        # The RA/Dec ranges
         ra_min = _float_arg('ra_min')
         ra_max = _float_arg('ra_max')
         dec_min = _float_arg('dec_min')
@@ -105,13 +98,13 @@ def list_transients():
         if ra_max is not None: q = q.filter(Transient.ra <= ra_max)
         if dec_min is not None: q = q.filter(Transient.dec >= dec_min)
         if dec_max is not None: q = q.filter(Transient.dec <= dec_max)
-        # --- 是否有红移 ---
+        # Whether it has a redshift
         has_z = request.args.get('has_z')
         if has_z == 'true':
             q = q.filter(Transient.redshift.isnot(None))
         elif has_z == 'false':
             q = q.filter(Transient.redshift.is_(None))
-        # --- 是否有宿主星系信息 ---
+        # Whether it has host-galaxy information
         has_host = request.args.get('has_host')
         if has_host == 'true':
             q = q.filter(Transient.id.in_(
@@ -119,7 +112,7 @@ def list_transients():
         elif has_host == 'false':
             q = q.filter(Transient.id.notin_(
                 sess.query(HostGalaxy.transient_id)))
-        # --- 是否有光谱数据（二级产物改正谱不计） ---
+        # Whether it has spectrum data (secondary-product corrected spectra excluded)
         has_spectra = request.args.get('has_spectra')
         if has_spectra == 'true':
             q = q.filter(Transient.id.in_(
@@ -129,27 +122,27 @@ def list_transients():
             q = q.filter(Transient.id.notin_(
                 sess.query(Spectrum.transient_id)
                     .filter(Spectrum.parent_id.is_(None))))
-        # --- 排序 ---
+        # Sort
         sort = request.args.get('sort', 't0')
         if sort not in SORTABLE:
             sort = 't0'
         order = request.args.get('order', 'desc')
         sort_col = getattr(Transient, sort)
         if order == 'desc':
-            sort_col = sort_col.desc().nullslast()  # NULL 值排最后
+            sort_col = sort_col.desc().nullslast()  # NULL values sort last
         q = q.order_by(sort_col)
-        # --- 分页 ---
+        # Pagination
         try:
             page = max(1, int(request.args.get('page', 1)))
             per_page = min(10000, max(1, int(request.args.get('per_page', 50))))
         except ValueError:
             page, per_page = 1, 50
-        # 列表不需要 comment/extra_data（brief 序列化）：延迟加载，避免整行
-        # 8MB+ 文本从 PG 传回（详情接口单独查全量）
+        # The list does not need comment/extra_data (brief serialization): lazy loading, avoiding shipping a whole
+        # 8MB+ text row back from PG (the details endpoint queries the full record separately)
         q = q.options(defer(Transient.comment), defer(Transient.extra_data))
         total = q.count()
         items = q.offset((page - 1) * per_page).limit(per_page).all()
-        # 批量预取当页源的光变/光谱点数与宿主存在性（3 条聚合查询代替逐行 N+1）
+        # Batch-prefetch the current page's sources' light-curve/spectrum point counts and host existence (3 aggregate queries instead of per-row N+1)
         ids = [t.id for t in items]
         prefetched = {}
         if ids:
@@ -159,7 +152,7 @@ def list_transients():
                 .group_by(Lightcurve.transient_id)).all()}
             sp_counts = {tid: n for tid, n in sess.execute(
                 select(Spectrum.transient_id, func.count())
-                # 二级产物（银消改正谱等，parent_id 非空）不计入列表徽章
+                # Secondary products (extinction-corrected spectra etc., non-null parent_id) are not counted into the list badges
                 .where(Spectrum.transient_id.in_(ids), Spectrum.parent_id.is_(None))
                 .group_by(Spectrum.transient_id)).all()}
             host_ids = {tid for (tid,) in sess.execute(
@@ -171,7 +164,7 @@ def list_transients():
                       'has_host': tid in host_ids}
                 for tid in ids
             }
-        # 距离模数批量预热：to_dict 的 distmod 随后全部命中进程内缓存（免逐行 astropy 调用）
+        # Distance-modulus batch warm-up: to_dict's distmod then all hits the in-process cache (avoiding per-row astropy calls)
         prewarm_distance_modulus([t.redshift for t in items])
         return jsonify({
             'total': total,
@@ -188,11 +181,7 @@ def list_transients():
 
 @transients_bp.route('/meta', methods=['GET'])
 def list_transients_meta():
-    """轻量全量元数据（统计页/对比页专用，替代 per_page=10000 全量拉取）。
-
-    每项仅含 {id, ra, dec, redshift, tags, aliases, distmod, lc_count}——覆盖这两页的全部
-    数据需求；只 SELECT 所需列（无 comment/extra_data 等大字段）。
-    """
+    'Lightweight full metadata (dedicated to the statistics/comparison pages, replacing the per_page=10000 full pull). Each item carries only {id, ra, dec, redshift, tags, aliases, distmod, lc_count} — covering all data needs of these two pages; only SELECTs the needed columns (no comment/extra_data or other large fields).'
     sess = get_session()
     try:
         rows = sess.execute(
@@ -200,11 +189,11 @@ def list_transients_meta():
                    Transient.tags, Transient.aliases, Transient.gext_distmod,
                    Transient.t0)
             .order_by(Transient.id)).all()
-        # 全量光变点数一次聚合（对比页事件列表显示用），代替逐源 count
+        # The full light-curve point count aggregated in one shot (for the comparison page's event list), instead of per-source counts
         lc_counts = dict(sess.execute(
             select(Lightcurve.transient_id, func.count())
             .group_by(Lightcurve.transient_id)).all())
-        # 距离模数批量预热（未命中的 z 一次向量化），逐行只命中持久化值/缓存
+        # Distance-modulus batch warm-up (missed z vectorized in one call); per row only the persisted value/cache is hit
         prewarm_distance_modulus([t.redshift for t in rows])
         items = [{
             'id': t.id,
@@ -225,7 +214,7 @@ def list_transients_meta():
 
 @transients_bp.route('/tags', methods=['GET'])
 def list_transient_tags():
-    """全部源的 tags（自由字符串 JSONB 数组）去重并集，供列表页筛选下拉。"""
+    "The deduplicated union of all sources' tags (free-string JSONB arrays), for the list page's filter dropdown."
     sess = get_session()
     try:
         rows = sess.execute(text(
@@ -239,7 +228,7 @@ def list_transient_tags():
 
 @transients_bp.route('/sub_tags', methods=['GET'])
 def list_transient_sub_tags():
-    """全部源的 sub_tag（副标签）去重并集，供列表页副标签筛选下拉。"""
+    "The deduplicated union of all sources' sub_tag (secondary tags), for the list page's secondary-tag filter dropdown."
     sess = get_session()
     try:
         rows = sess.execute(text(
@@ -268,13 +257,13 @@ def get_transient(tid):
 @transients_bp.route('', methods=['POST'])
 @require_auth
 def create_transient():
-    """新建暂现源"""
+    'Create a transient'
     body = request.get_json(force=True)
     if not body or 'id' not in body:
         return {'error': 'id is required'}, 400
-    # id 格式校验（与前端 ^[A-Za-z0-9]+$ 一致；含空格/斜杠的 id 会破坏路由与导出文件名）
+    # The id format validation (matching the frontend's ^[A-Za-z0-9]+$; ids with spaces/slashes would break routes and export filenames)
     if not isinstance(body['id'], str) or not ID_PATTERN.match(body['id']):
-        return {'error': 'id 只允许字母和数字（1-32 字符）'}, 400
+        return {'error': 'id allows only letters and digits (1-32 characters)'}, 400
     sess = get_session()
     try:
         existing = sess.query(Transient).filter(Transient.id == body['id']).first()
@@ -283,10 +272,10 @@ def create_transient():
         t = Transient(id=body['id'])
         _apply_transient_fields(t, body)
         sess.add(t)
-        # 新源的 tag 自动登记进索引表（主/副分层；description 留空待补）
+        # A new source's tags auto-register into the index table (primary/secondary layers; descriptions left empty, to be filled)
         register_tags(sess, t.tags, 'main')
         register_tags(sess, t.sub_tag, 'sub')
-        extinction.refresh_ebv(t)      # 坐标建立 → 计算 E(B-V) 缓存（无坐标则置 None）
+        extinction.refresh_ebv(t)      # Coordinates created → compute the E(B-V) cache (None without coordinates)
         sess.commit()
         return jsonify(t.to_dict()), 201
     except Exception as e:
@@ -299,7 +288,7 @@ def create_transient():
 @transients_bp.route('/<tid>', methods=['PUT'])
 @require_admin
 def update_transient(tid):
-    """更新暂现源"""
+    'Update a transient'
     body = request.get_json(force=True)
     sess = get_session()
     try:
@@ -311,21 +300,21 @@ def update_transient(tid):
         old_t0 = t.t0
         _apply_transient_fields(t, body)
         t.updated_at = utcnow()
-        # tag 变动 → 自动登记进索引表（主/副分层）
+        # Tag changes → auto-register into the index table (primary/secondary layers)
         register_tags(sess, t.tags, 'main')
         register_tags(sess, t.sub_tag, 'sub')
-        # T0 变动 → 该源全部光变点的 MJD 重算（MJD 为权威时间，随 T0 联动；
-        # T0 被清除则 MJD 置空，time 缓存列保持不变）
+        # A T0 change → recompute all of the source's light-curve points' MJD (MJD is the authoritative time, linked to T0;
+        # when T0 is cleared, MJD is blanked while the time cache column stays unchanged)
         if t.t0 != old_t0:
             new_mjd = t0_to_mjd(t.t0)
             for lc in sess.query(Lightcurve).filter(
                     Lightcurve.transient_id == tid).all():
                 lc.mjd = (new_mjd + lc.time / 86400.0) if new_mjd is not None else None
-        # 红移变动 → 刷新距离模数缓存
+        # A redshift change → refresh the distance-modulus cache
         if t.redshift != old_z:
             refresh_distmod(t)
-        # 坐标变动 → 刷新 E(B-V) 缓存 + 该源所有已银消改正的数据点自动重算
-        # （坐标被清除则清除改正）
+        # A coordinate change → refresh the E(B-V) cache + all of the source's already-corrected data points recompute automatically
+        # (cleared coordinates clear the correction)
         if t.ra != old_ra or t.dec != old_dec:
             extinction.refresh_ebv(t)
             extinction.recompute_transient(sess, tid)
@@ -357,13 +346,12 @@ def delete_transient(tid):
 
 
 def _apply_transient_fields(t, body):
-    """将请求体字段映射到模型（可扩展）。
-    约定：传 null 或空字符串 = 清空该字段；不传 = 保持不变。"""
+    'Map request-body fields onto the model (extensible). Convention: passing null or an empty string = clear that field; omitting = keep unchanged.'
     for field in ('redshift', 'pos_error', 't0_offset'):
         if field in body:
             v = body[field]
             setattr(t, field, float(v) if v not in (None, '') else None)
-    # 坐标支持十进制度或时分秒字符串，入库统一转度（非法值抛 ValueError → 400）
+    # Coordinates accept decimal degrees or HMS strings, uniformly converted to degrees for storage (invalid values raise ValueError → 400)
     if 'ra' in body:
         t.ra = parse_ra(body['ra'])
     if 'dec' in body:
@@ -376,9 +364,9 @@ def _apply_transient_fields(t, body):
             setattr(t, field, str(v) if v not in (None, '') else None)
     if 't0' in body:
         if body['t0'] is None or (isinstance(body['t0'], str) and not body['t0'].strip()):
-            t.t0 = None  # 显式清空
+            t.t0 = None  # Explicit clearing
         else:
-            # 一律按 UTC 原样存储：带时区标记也只取时间字面值，不做任何转换
+            # Always stored as UTC verbatim: even with a timezone marker only the time literal is taken, no conversion
             try:
                 t.t0 = datetime.fromisoformat(body['t0'].replace('Z', '+00:00'))
                 if t.t0.tzinfo is not None:
@@ -394,7 +382,7 @@ def _apply_transient_fields(t, body):
     if 'comment' in body:
         t.comment = str(body['comment']) if body['comment'] is not None else None
     if 'extra_data' in body and isinstance(body['extra_data'], dict):
-        # 浅合并；必须构造新 dict，否则 JSONB 原地修改不被 SQLAlchemy 追踪、不会落库
+        # A shallow merge; a new dict must be constructed, otherwise in-place JSONB mutation is not tracked by SQLAlchemy and never persists
         merged = dict(t.extra_data or {})
         merged.update(body['extra_data'])
         t.extra_data = merged

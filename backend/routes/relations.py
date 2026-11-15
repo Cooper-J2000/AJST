@@ -1,14 +1,4 @@
-"""
-统计关系接口（基于 extra_data.params 平铺参数表）
-
-数据源：extra_data['params'] = {"<参数key>": {"v": 数值或字符串, "err": 单值|[正,负]|null, "src": 来源短名}}
-（旧的 catalog_data / derived 结构已废弃删除；参数 key 注册表见 backend/params_registry.json，
-关系定义与文献系数见 backend/relations.json）
-
-GET  /api/relations               — 关系定义列表 + coverage（每条关系当前库内可画点数）
-GET  /api/relations/<name>/data   — 取数点（applies_to 过滤；log 轴剔除非正值）
-POST /api/relations/<name>/fit    — 带内禀弥散的最大似然拟合（Kelly 2007 风格 NLL；需登录）
-"""
+'The statistical-relations endpoints (on the flat parameter table of extra_data.params). Data source: extra_data[\'params\'] = {"<parameter key>": {"v": 数值或字符串, "err": 单值|[正,负]|null, "src": 来源短名}} (the old catalog_data / derived structures are deprecated and deleted; the parameter-key registry is backend/params_registry.json, and the relation definitions and literature coefficients are in backend/relations.json). GET /api/relations — the relation definition list + coverage (each relation\'s currently plottable in-catalog point count). GET /api/relations/<name>/data — the data points (the applies_to filter; log axes drop non-positive values). POST /api/relations/<name>/fit — the maximum-likelihood fit with intrinsic scatter (a Kelly 2007-style NLL; login required).'
 import json, math, os
 from types import SimpleNamespace
 import numpy as np
@@ -26,15 +16,13 @@ with open(_REL_PATH, encoding='utf-8') as f:
     _RELATIONS = json.load(f)['relations']
 _REL_BY_NAME = {r['name']: r for r in _RELATIONS}
 
-# group_by=sn_subtype 时的已知子型表（sub_tag 与之取交集，首项为组名）
+# The known subtype table for group_by=sn_subtype (sub_tag intersects it; the first item is the group name)
 _SN_SUBTYPES = ["Ia", "Ia-pec", "II", "II-P", "IIb", "Ibn", "Icn",
                 "Ib", "Ic", "Ic-BL", "Ibc", "SLSN"]
 
 
 def _load_params():
-    """读出所有源的 params（顺带一级列），返回 [(meta, params), ...]。
-    只 SELECT 需要的列（extra_data 只取 params 子键），
-    避免每次请求把全表 comment/extra_data 大字段载入内存。"""
+    "Read all sources' params (first-level columns included), return [(meta, params), ...]. Only SELECTs the needed columns (extra_data only takes the params sub-key), avoiding loading the whole table's comment/extra_data large fields into memory on every request."
     sess = get_session()
     try:
         rows = sess.execute(
@@ -50,7 +38,7 @@ def _load_params():
 
 
 def _passes_applies(rel, t):
-    """applies_to 过滤：tag 必匹配；sub_tag_any 非空时源 sub_tag 须有交集"""
+    "applies_to filter: tag must match; when sub_tag_any is non-empty, the source's sub_tag must intersect it"
     ap = rel.get('applies_to') or {}
     tag = ap.get('tag')
     if tag and tag not in (t.tags or []):
@@ -62,8 +50,7 @@ def _passes_applies(rel, t):
 
 
 def _group_of(rel, t, params):
-    """分组名：grb_type 取 params.grb_type.v（I/II，其余 None）；
-    sn_subtype 取 sub_tag 与已知子型表交集首项（无则 None）"""
+    'Group name: grb_type takes params.grb_type.v (I/II, None otherwise); sn_subtype takes the first item of the intersection of sub_tag with the known subtype table (None if none)'
     gb = rel.get('group_by')
     if gb == 'grb_type':
         gt = (params.get('grb_type') or {}).get('v')
@@ -77,15 +64,14 @@ def _group_of(rel, t, params):
 
 
 def _axis_ok(v, is_log):
-    """轴取值检查：log 轴要求正有限值，线性轴只要求有限"""
+    'Axis value check: log axes require positive finite values; linear axes only require finite'
     return isinstance(v, (int, float)) and not isinstance(v, bool) \
         and math.isfinite(v) and (v > 0 if is_log else True)
 
 
 @relations_bp.route('', methods=['GET'])
 def list_relations():
-    """关系定义 + coverage：每条关系当前库内可画点数
-    （x、y 参数都有数值、满足 log 轴正值要求、且通过 applies_to 过滤的源数）"""
+    'Relation definitions + coverage: for each relation, the number of currently plottable in-catalog points (both x and y parameters have values, satisfy the log-axis positive requirement, and pass the applies_to filter)'
     rows = _load_params()
     coverage = {}
     for rel in _RELATIONS:
@@ -107,10 +93,10 @@ def list_relations():
 
 @relations_bp.route('/<name>/data', methods=['GET'])
 def relation_data(name):
-    """取数点。只返回 x、y 都有数值且满足轴要求的点（applies_to 过滤后）。"""
+    'Fetch data points. Returns only points where both x and y have values and satisfy the axis requirements (after the applies_to filter).'
     rel = _REL_BY_NAME.get(name)
     if rel is None:
-        abort(404, description=f'未知关系: {name}')
+        abort(404, description=f"Unknown relation: {name}")
     xk, yk = rel['x']['key'], rel['y']['key']
     x_log = rel['x'].get('log', True)
     y_log = rel['y'].get('log', True)
@@ -134,21 +120,20 @@ def relation_data(name):
     return jsonify({'relation': rel, 'points': points})
 
 
-# ---------------- 最大似然拟合（POST /fit） ----------------
+# Maximum-likelihood fitting (POST /fit)
 
-_FIT_MAX_POINTS = 5000  # 点数保护上限
+_FIT_MAX_POINTS = 5000  # The point-count protection cap
 
 
 def _as_num(v):
-    """布尔以外的有限数值原样返回，否则 None"""
+    'Finite numeric values other than booleans are returned as-is, otherwise None'
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     return float(v) if math.isfinite(v) else None
 
 
 def _log_err(v, err):
-    """线性值误差 → log10 空间对称误差。err 为单值、[正,负] 或 None。
-    不对称时分别算 log 空间上下误差再取平均；无效返回 None。"""
+    'Linear-value error → symmetric error in log10 space. err is a single value, [plus, minus], or None. When asymmetric, the log-space upper/lower errors are computed separately then averaged; returns None when invalid.'
     if err is None:
         return None
     if isinstance(err, (list, tuple)):
@@ -167,7 +152,7 @@ def _log_err(v, err):
 
 
 def _lin_err(err):
-    """线性轴误差对称化：单值原样，[正,负] 取平均；无效返回 None"""
+    'Linear-axis error symmetrization: single value as-is, [plus, minus] averaged; returns None when invalid'
     if err is None:
         return None
     if isinstance(err, (list, tuple)):
@@ -178,8 +163,7 @@ def _lin_err(err):
 
 
 def _prepare_xy(points, x_log, y_log):
-    """把请求点变换到拟合空间：x/y 各按轴定义决定是否取 log10（线性轴误差对称化）；
-    返回 [(X,Y,sx,sy,group), ...]"""
+    'Transform the request points into fitting space: for x/y, whether to take log10 is decided by the axis definition (linear-axis errors symmetrized); returns [(X,Y,sx,sy,group), ...]'
     out = []
     for p in points:
         if not isinstance(p, dict):
@@ -188,7 +172,7 @@ def _prepare_xy(points, x_log, y_log):
         if x is None or y is None:
             continue
         if x_log and x <= 0:
-            continue  # log 轴剔除非正值
+            continue  # Log axes drop non-positive values
         if y_log and y <= 0:
             continue
         if x_log:
@@ -205,7 +189,7 @@ def _prepare_xy(points, x_log, y_log):
 
 
 def _fill_err(rows):
-    """无 err 的点用该组误差中位数代替（整组都无误差则 σ=0）；返回 (X,Y,sx,sy) 数组"""
+    "Points without err use the group's median error instead (σ=0 if the whole group has no errors); returns (X,Y,sx,sy) arrays"
     X = np.array([r[0] for r in rows])
     Y = np.array([r[1] for r in rows])
     sxs = [r[2] for r in rows]
@@ -218,14 +202,13 @@ def _fill_err(rows):
 
 
 def _fit_group(rows, fit_sigma):
-    """对一组点做带内禀弥散的最大似然拟合 Y = a·X + b。
-    NLL = ½Σ[ ln(2π·V_i) + (Y_i−aX_i−b)²/V_i ]，V_i = σ_int² + σY_i² + a²·σX_i²"""
+    'Maximum-likelihood fit with intrinsic scatter for a set of points, Y = a·X + b. NLL = ½Σ[ ln(2π·V_i) + (Y_i−aX_i−b)²/V_i ], V_i = σ_int² + σY_i² + a²·σX_i²'
     N = len(rows)
     if N < 4:
         return {'error': 'insufficient', 'N': N}
     X, Y, sx, sy = _fill_err(rows)
 
-    # 初值：普通 OLS 斜率截距，σ_int = 0.1×std(Y 残差)
+    # Initial values: an ordinary OLS slope/intercept, σ_int = 0.1×std(the Y residuals)
     a0, b0 = np.polyfit(X, Y, 1)
     s0 = max(0.1 * float(np.std(Y - (a0 * X + b0))), 1e-3)
 
@@ -244,7 +227,7 @@ def _fit_group(rows, fit_sigma):
         res = minimize(nll, [a0, b0], method='L-BFGS-B')
         a, b, s = float(res.x[0]), float(res.x[1]), 0.0
 
-    # 参数误差：最优点处对 (a,b)（σ_int 固定为最优值）中心差分数值 Hessian → 协方差
+    # Parameter errors: a central-difference numerical Hessian of (a,b) at the optimum (σ_int fixed at its optimum) → covariance
     def nll_ab(aa, bb):
         V = np.maximum(s * s + sy * sy + aa * aa * sx * sx, 1e-12)
         r = Y - aa * X - bb
@@ -270,18 +253,14 @@ def _fit_group(rows, fit_sigma):
 @relations_bp.route('/<name>/fit', methods=['POST'])
 @require_auth
 def relation_fit(name):
-    """带内禀弥散的最大似然拟合。请求体:
-    {"points": [{"x":.., "y":.., "xerr":.., "yerr":.., "group":..}, ...],
-     "sigma_int": true|false}
-    err 为单值、[正,负] 或 null；点由前端筛选后传入，服务端不读库。
-    拟合空间按轴定义：log 轴取 log10、线性轴原值（返回 x_log/y_log 告知）。"""
+    'Maximum-likelihood fit with intrinsic scatter. Request body: {"points": [{"x":.., "y":.., "xerr":.., "yerr":.., "group":..}, ...], "sigma_int": true|false}. err is a single value, [plus, minus], or null; points are passed in after frontend filtering, the server does not read the database. The fitting space follows the axis definitions: log axes take log10, linear axes keep raw values (x_log/y_log are returned to indicate).'
     rel = _REL_BY_NAME.get(name)
     if rel is None:
-        abort(404, description=f'未知关系: {name}')
+        abort(404, description=f"Unknown relation: {name}")
     payload = request.get_json(force=True, silent=True) or {}
     points = payload.get('points') or []
     if not isinstance(points, list) or len(points) > _FIT_MAX_POINTS:
-        return jsonify({'error': f'points 非法或超过上限 {_FIT_MAX_POINTS}'}), 400
+        return jsonify({'error': f"Invalid points or above the limit {_FIT_MAX_POINTS}"}), 400
     fit_sigma = bool(payload.get('sigma_int', True))
     x_log = rel['x'].get('log', True)
     y_log = rel['y'].get('log', True)

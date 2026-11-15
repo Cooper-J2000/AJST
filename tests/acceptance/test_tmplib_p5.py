@@ -1,17 +1,4 @@
-"""模板库 × K 改正 P5 验收：API-14 元数据编辑 + API-2 的 T0 口径列。
-
-锚点（全部先经实机复验再写进断言）：
-  - at2017gfo.yaml 是出厂 manifest；API-14 直接改写（整文重写，历史由 AJST-Data
-    的 git 承担），改写后 label 变、其余字段不动；
-  - sn2006aj 是 first_point 零点；at2017gfo 是固定相对零点 + 库内对应源
-    GRB170817A 的 t0；
-  - 编辑校验与造模板向导同口径（Q-12 配对、U-22、F-18/F-47），全部先在
-    tmplib.edit.validate_edit 上直调验证过。
-
-写盘用例一律走 AJST_TMPLIB_DIR 指 tmp_path 的隔离库根（与 P2 同一纪律：
-生产 tmplibrary 只允许真实 API 请求路径写）。编辑+重建用例真实走一遍
-API-14（含建面，~2 s）；API-2 的 T0 列用例只读真实库。
-"""
+"The template library × K-correction P5 acceptance: API-14's metadata editing + API-2's T0 convention column. Anchors (all first re-verified on the real machine, then written into asserts): - at2017gfo.yaml is a shipped manifest; API-14 rewrites it directly (the whole file rewritten, history carried by AJST-Data's git), changing the label while leaving the other fields untouched; - sn2006aj is a first_point zero; at2017gfo is a fixed relative zero + the in-catalog counterpart GRB170817A's t0; - the edit validation shares the template-making wizard's conventions (Q-12's pairing, U-22, F-18/F-47), all first verified by calling tmplib.edit.validate_edit directly. Disk-write cases always go through an isolated catalog root with AJST_TMPLIB_DIR pointing at tmp_path (the same discipline as P2: production tmplibrary allows writes only on real API request paths). The edit+rebuild case really walks API-14 once (including the surface build, ~2 s); API-2's T0-column cases read the real catalog only."
 import json
 import os
 import re
@@ -36,7 +23,7 @@ def client():
         from app import create_app
         app = create_app()
     except Exception as e:
-        pytest.skip(f'应用工厂不可用（多半库不可达）: {type(e).__name__}: {e}')
+        pytest.skip(f"the application factory unavailable (most likely the database unreachable): {type(e).__name__}: {e}")
     app.config['TESTING'] = True
     with app.test_client() as c:
         yield c
@@ -54,12 +41,11 @@ def _logout(c):
         s.clear()
 
 
-# ── tmp 库根：真实 API-5 造一个向导模板 + 拷一个带注释的出厂 manifest ──────
+# tmp library root: a real API-5 build of one wizard template + a copy of one commented factory manifest
 
 @pytest.fixture(scope='module')
 def built(client, tmp_path_factory):
-    """tmp 库根：API-5 造 EP250108a 模板 + 拷入 at2017gfo.yaml（带注释）及其
-    索引条目。yield (root_path, 向导模板 id)。"""
+    'tmp library root: API-5 builds the EP250108a template + copies in at2017gfo.yaml (with comments) and its index entry. Yields (root_path, wizard-template id).'
     root = tmp_path_factory.mktemp('tmplib-p5')
     (root / 'templates').mkdir()
     (root / 'data' / 'raw').mkdir(parents=True)
@@ -75,7 +61,7 @@ def built(client, tmp_path_factory):
         decl = {
             'id': 'p5acc-ep250108a', 'transient_id': 'EP250108a',
             'object_class': 'GRB afterglow',
-            'redshift': {'value': 0.176, 'source': '库内 redshift_ref（P5 锚）'},
+            'redshift': {'value': 0.176, 'source': 'the in-library redshift_ref (the P5 anchor)'},
             'distance': {'kind': 'cosmological'},
             'rowset': 'raw', 'null_system_policy': 'drop',
             'require_min_bands': 2,
@@ -83,7 +69,7 @@ def built(client, tmp_path_factory):
         r = client.post('/api/tmplib/templates', json=decl)
         assert r.status_code == 200, r.get_data(as_text=True)[:500]
         tid = r.get_json()['id']
-        # 带注释出厂 manifest：文件 + 索引条目（shadow entry，origin=shipped）
+        # the commented factory manifest: the file + the index entry (shadow entry, origin=shipped)
         shutil.copy2(os.path.join(_ROOT, 'templates', 'at2017gfo.yaml'),
                      root / 'templates' / 'at2017gfo.yaml')
         lib = json.loads((root / 'library.json').read_text(encoding='utf-8'))
@@ -105,7 +91,7 @@ def built(client, tmp_path_factory):
 
 @pytest.fixture
 def tmp_env(built):
-    """请求期间把库根指到 tmp 根，函数结束即恢复（与 P2 同纪律）。"""
+    'during the request the library root points at the tmp root and is restored when the function ends (the same discipline as P2).'
     root, _ = built
     old = os.environ.get('AJST_TMPLIB_DIR')
     os.environ['AJST_TMPLIB_DIR'] = str(root)
@@ -118,10 +104,10 @@ def tmp_env(built):
     engine.reset_caches()
 
 
-# ── API-14：权限门 ─────────────────────────────────────────────────────
+# API-14: the permission gate
 
 def test_edit_requires_auth(client, tmp_env):
-    _logout(client)   # built fixture 登录过，显式登出保证匿名
+    _logout(client)   # the built fixture has logged in; an explicit logout guarantees anonymity
     r = client.patch('/api/tmplib/templates/p5acc-ep250108a',
                      json={'label': 'x'})
     assert r.status_code == 401
@@ -137,7 +123,7 @@ def test_edit_requires_admin(client, tmp_env):
         _logout(client)
 
 
-# ── API-14：校验电池（同 Q-2/Q-12/U-22/F-18/F-47 口径；全部 400 零写盘） ──
+# API-14: the validation battery (the same convention as Q-2/Q-12/U-22/F-18/F-47; all 400, zero disk writes)
 
 def test_edit_validation_battery(client, tmp_env):
     _login(client)
@@ -147,13 +133,13 @@ def test_edit_validation_battery(client, tmp_env):
             str(tmp_env), 'templates', f'{tid}.yaml'), encoding='utf-8').read()
         cases = [
             ({'redshift': {'value': -0.5}}, 'z<0'),
-            ({'redshift': {'error': 0.001}}, 'error 无 kind（Q-12）'),
-            ({'distance': {'kind': 'measured'}}, 'measured 无 mu/d_L（U-22）'),
+            ({'redshift': {'error': 0.001}}, 'error without kind (Q-12)'),
+            ({'distance': {'kind': 'measured'}}, 'measured without mu/d_L (U-22)'),
             ({'validity': {'require_min_bands': 1}}, 'rmb<2（F-47）'),
-            ({'validity': {'require_min_bands': 3, 'notes': ''}}, 'rmb>2 且清空 notes（F-47）'),
-            ({'bands': ['g']}, '白名单外字段'),
-            ({'epoch_zero': {'kind': 'column'}}, 'column 零点不走网页编辑'),
-            ({'epoch_zero': {'unit': 'hour'}}, '非法 epoch_zero.unit'),
+            ({'validity': {'require_min_bands': 3, 'notes': ''}}, 'rmb>2 with notes emptied (F-47)'),
+            ({'bands': ['g']}, 'a field outside the allowlist'),
+            ({'epoch_zero': {'kind': 'column'}}, 'the column zeropoint does not go through web editing'),
+            ({'epoch_zero': {'unit': 'hour'}}, 'an illegal epoch_zero.unit'),
         ]
         for body, tag in cases:
             r = client.patch(f'/api/tmplib/templates/{tid}', json=body)
@@ -161,7 +147,7 @@ def test_edit_validation_battery(client, tmp_env):
             assert r.get_json()['code'] == 'TL_DECLARE_MISSING', tag
         after = open(os.path.join(
             str(tmp_env), 'templates', f'{tid}.yaml'), encoding='utf-8').read()
-        assert before == after          # 全部校验失败 ⇒ 一字节未写
+        assert before == after          # all validation failures ⇒ not a single byte written
     finally:
         _logout(client)
 
@@ -180,14 +166,14 @@ def test_edit_no_change_400(client, tmp_env):
         _logout(client)
 
 
-# ── API-14：出厂 manifest 直接改写（rebuild=false 不建面） ──────────────────
+# API-14: direct rewrite of the factory manifest (rebuild=false, no surface build)
 
 def test_edit_direct_rewrite_shipped(client, tmp_env):
     _login(client)
     try:
         path = os.path.join(str(tmp_env), 'templates', 'at2017gfo.yaml')
         r = client.patch('/api/tmplib/templates/at2017gfo', json={
-            'label': 'AT 2017gfo / GW170817（kilonova，直改写测试）',
+            'label': 'AT 2017gfo / GW170817 (kilonova, the direct-rewrite test)',
             'rebuild': False})
         assert r.status_code == 200, r.get_data(as_text=True)[:500]
         body = r.get_json()
@@ -197,21 +183,21 @@ def test_edit_direct_rewrite_shipped(client, tmp_env):
         assert _NO_ABS.search(r.get_data(as_text=True)) is None
         after = open(path, encoding='utf-8').read()
         data = yaml.safe_load(after)
-        assert data['label'].endswith('直改写测试）')
-        assert data['redshift']['value'] == pytest.approx(0.009783)  # 其余不动
-        # 直接改写：不生成 templates/.bak 备份层
+        assert data['label'].endswith('direct-rewrite test)')
+        assert data['redshift']['value'] == pytest.approx(0.009783)  # everything else untouched
+        # direct rewrite: no templates/.bak backup layer generated
         assert not os.path.isdir(os.path.join(str(tmp_env), 'templates', '.bak'))
-        # 索引 label 同步
+        # the index label synced
         lib = json.loads(open(os.path.join(str(tmp_env), 'library.json'),
                               encoding='utf-8').read())
-        assert lib['templates']['at2017gfo']['label'].endswith('直改写测试）')
+        assert lib['templates']['at2017gfo']['label'].endswith('direct-rewrite test)')
         assert lib['templates']['at2017gfo']['state'] == 'stale'
-        assert 'history' not in lib                    # 族谱已移除
+        assert 'history' not in lib                    # the lineage has been removed
     finally:
         _logout(client)
 
 
-# ── API-14：编辑 + 立即重建（真实建面），预测跟随新 z ────────────────────────
+# API-14: edit + immediate rebuild (a real surface build); predictions follow the new z
 
 def test_edit_and_rebuild_then_predict(client, tmp_env):
     _login(client)
@@ -219,8 +205,8 @@ def test_edit_and_rebuild_then_predict(client, tmp_env):
         tid = 'p5acc-ep250108a'
         r = client.patch(f'/api/tmplib/templates/{tid}', json={
             'redshift': {'value': 0.18},
-            'epoch_zero': {'source': 'EP250108a 触发时刻（P5 编辑锚）'},
-            'citation_append': 'P5 验收追加引用',
+            'epoch_zero': {'source': "EP250108a's trigger epoch (the P5 edit anchor)"},
+            'citation_append': 'the P5 acceptance appended reference',
             'rebuild': True})
         assert r.status_code == 200, r.get_data(as_text=True)[:600]
         body = r.get_json()
@@ -232,9 +218,9 @@ def test_edit_and_rebuild_then_predict(client, tmp_env):
             str(tmp_env), 'templates', f'{tid}.yaml'), encoding='utf-8'))
         assert data['redshift']['value'] == pytest.approx(0.18)
         assert data['photometry']['time']['epoch_zero']['source'] == \
-            'EP250108a 触发时刻（P5 编辑锚）'
-        assert data['provenance']['citations'][-1] == 'P5 验收追加引用'
-        # 预测默认 z 跟随新声明（Q-4：不传 z = 模板自身 z）；波段取面实有节点
+            "EP250108a's trigger epoch (the P5 edit anchor)"
+        assert data['provenance']['citations'][-1] == 'the P5 acceptance appended reference'
+        # the prediction's default z follows the new declaration (Q-4: z not passed = the template's own z); bands take the nodes actually present on the surface
         rl = client.get('/api/tmplib/templates')
         bands = [t for t in rl.get_json()['templates']
                  if t['id'] == tid][0]['bands']
@@ -248,7 +234,7 @@ def test_edit_and_rebuild_then_predict(client, tmp_env):
 
 
 def test_edit_lowz_guard(client, tmp_env):
-    """z<0.02 + cosmological 无放行 ⇒ 400；勾选 allow_low_z 后放行（F-18）。"""
+    'z<0.02 + cosmological without the allow ⇒ 400; allowed through once allow_low_z is ticked (F-18).'
     _login(client)
     try:
         tid = 'p5acc-ep250108a'
@@ -268,7 +254,7 @@ def test_edit_lowz_guard(client, tmp_env):
         _logout(client)
 
 
-# ── API-2：T0 口径列（只读真实库） ─────────────────────────────────────────
+# API-2: the T0 convention column (the real database, read-only)
 
 def test_templates_list_t0_fields(client):
     r = client.get('/api/tmplib/templates')
@@ -282,4 +268,4 @@ def test_templates_list_t0_fields(client):
     assert tpls['sn2006aj']['epoch_zero']['kind'] == 'first_point'
     assert tpls['at2017gfo']['epoch_zero']['kind'] == 'fixed'
     assert tpls['at2017gfo']['counterpart'] == 'GRB170817A'
-    assert tpls['at2017gfo']['catalog_t0']            # GRB170817A 库内有 t0
+    assert tpls['at2017gfo']['catalog_t0']            # GRB170817A has a t0 in the database

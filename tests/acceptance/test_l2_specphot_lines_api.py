@@ -1,36 +1,4 @@
-"""L2: specphot P3 切片 2 —— API-4（POST /line）+ Q-20/F-72③ 调和 + frame 闸门。
-
-覆盖（02 §3.9 / §5.2.3 / §4.2 / §4.3 / §9 P3 行）：
-  Q-18…Q-22/Q-23/Q-15/Q-27/Q-33/Q-35  API-4 请求校验拒绝族（显式 jsonify，禁 500）
-  Q-20 vs F-72③ 调和                 wire reason='mask_conflict'（Q-20 字面）+
-                                      details.mask_conflict_kind / f72_reason 承担
-                                      F-72③/T-20 的类属可辨；两类 message 逐字保留
-                                      F-72③ 措辞（"大气吸收带"/"天光发射线"）且互不相同、
-                                      不得互相混用（W-25 末句同纪律）。**调和决定：
-                                      Q-20 字面的"两类命中都拒"按 F-72③ 的分档语义
-                                      实现**——发射×气辉、吸收×吸收带不拒（F-72③
-                                      只拒发射×吸收带与吸收×气辉两支）。
-  W-25①②（两条独立）                 velocity_output 强提交：line_frame 未核对 ⇒
-                                      E-14 line_frame_unverified（线表侧文案）；
-                                      谱级 lambda_frame='unknown' ⇒ E-14
-                                      lambda_frame_unknown（谱级文案）；两 reason/
-                                      文案互不相同且都不与 mask_conflict 混用；
-                                      两者同违 ⇒ 线表侧先判（F-38 逐条系统差更根本）。
-  M-6（T-51 skip 前提）               vel_fwhm_kms/vel_shift_kms/fwhm_intr_aa/z_fit
-                                      恒 null + velocity_family_note 留位；
-                                      frame_gates.vel_outputs_enabled=False。
-  §4.2 LineResult 键集                值键与误差键同批在场（F-94⑤）；F-67 互斥空值；
-                                      diagnostics.absorber_systems 恒在场（F-105①）。
-  §3.9.3.1 ratio 行                   单线请求 ⇒ ratio/ratio_ref/ratio_err 恒 null +
-                                      书面原因（notes）；不出现孤儿误差键。
-  回收端到端                          合成高斯发射线（中心/EW/线流量）与吸收线
-                                      （depth）真值回收；snr 门与 ST-3 缓存确定性。
-  §4.3 谱线导出列序                   前端 export.js 的 L_COLS 与规格列序逐字一致
-                                      （源码级断言，T-63⑤ 的列集冻结哨兵）。
-
-测试只读（T-57 同一口径：上传件不落盘、不写库）；跑批以 C_MAX_BOOT 内小 n_boot
-控时（ST-5 的 5 s 预算内）。
-"""
+'L2: specphot P3 slice 2 — API-4 (POST /line) + the Q-20/F-72③ reconciliation + the frame gates. Coverage (02 §3.9 / §5.2.3 / §4.2 / §4.3 / §9\'s P3 row): Q-18…Q-22/Q-23/Q-15/Q-27/Q-33/Q-35: API-4\'s request-validation refusal family (explicit jsonify, never 500). Q-20 vs F-72③\' reconciliation: the wire reason=\'mask_conflict\' (Q-20\'s letter) + details.mask_conflict_kind / f72_reason carrying F-72③/T-20\'s category distinguishability; the two kinds\' messages keep F-72③\'s wording verbatim ("atmospheric absorption band"/"sky emission line") and are mutually different, never mixed (W-25\'s final sentence, the same discipline). **The reconciliation decision: Q-20\'s literal "both kinds of hits refused" is implemented per F-72③\' tiered semantics** — emission×airglow and absorption×absorption-band are not refused (F-72③ refuses only the emission×absorption-band and absorption×airglow branches). W-25①② (two independent gates) velocity_output\'s strong submission: an unverified line_frame ⇒ E-14 line_frame_unverified (the line-table-side copy); a spectrum-level lambda_frame=\'unknown\' ⇒ E-14 lambda_frame_unknown (the spectrum-level copy); the two reasons/copies differ mutually and neither mixes with mask_conflict; when both are violated ⇒ the line-table side is judged first (F-38\'s per-line systematic difference is more fundamental). M-6 (T-51\' skip premise): vel_fwhm_kms/vel_shift_kms/fwhm_intr_aa/z_fit always null + the velocity_family_note slot; frame_gates.vel_outputs_enabled=False. §4.2\'s LineResult key set: value and error keys present in the same batch (F-94⑤); F-67\' mutually exclusive empties; diagnostics.absorber_systems always present (F-105①). §3.9.3.1\' ratio row: a single-line request ⇒ ratio/ratio_ref/ratio_err always null + a written reason (notes); no orphan error keys appear. End-to-end recovery: synthetic Gaussian emission lines (center/EW/line flux) and absorption lines (depth) truth-recovered; the snr gate and ST-3\'s cache determinism. §4.3\'s line-export column order: the frontend export.js\'s L_COLS matches the spec\'s column order verbatim (a source-level assertion, T-63⑤\' column-set freeze sentinel). Read-only tests (T-57\' same convention: uploads never written to disk, no DB writes); batch runs keep time within C_MAX_BOOT with small n_boot (within ST-5\'s 5 s budget).'
 import json
 import os
 import re
@@ -44,7 +12,7 @@ from specphot import _result_cache, _cache_lock
 from specphot.constants import C_BASE_ITER, C_BASE_SIDE, C_LINE_WIN, C_MASK_ABS_TABLE
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(_REPO_ROOT, 'backend'))   # sedfit/specphot 导入口径
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'backend'))   # sedfit/specphot import convention
 _FE_ROOT = os.path.join(_REPO_ROOT, 'frontend', 'js', 'specphot')
 
 
@@ -72,8 +40,8 @@ def _clear_cache():
         _result_cache.clear()
 
 
-# ─── 合成谱制造器 ─────────────────────────────────────────────────────────────
-C0 = 1e-14          # 连续谱 Fλ cgs
+# Synthetic-spectrum maker
+C0 = 1e-14          # Continuum Fλ cgs
 RNG = np.random.default_rng(2026)
 
 
@@ -90,7 +58,7 @@ def _flat_spec(lo, hi, step=1.0, frame=None):
 
 
 def _emission_spec(mu=5007.0, amp=3e-15, sig=5.0, lo=4400.0, hi=5600.0, **kw):
-    """高斯发射线：EW 真值 = amp·√(2π)·σ / C0（λ 空间解析积分核）。"""
+    'Gaussian emission line: the true EW = amp·√(2π)·σ / C0 (analytic integral kernel in λ space).'
     lam = np.arange(lo, hi + 0.5, 1.0)
     flux = C0 + amp * np.exp(-0.5 * ((lam - mu) / sig) ** 2)
     noise = RNG.normal(0, 0.003, lam.size)
@@ -126,40 +94,40 @@ def _line_body(spec, lam_rest, kind, **over):
     return body
 
 
-# ─── 1. 请求校验拒绝族（Q-18…Q-22/Q-23/Q-15/Q-27/Q-33/Q-35） ─────────────────
+# 1. Request-validation rejection family (Q-18…Q-22/Q-23/Q-15/Q-27/Q-33/Q-35)
 
 def test_api4_validation_rejections(client):
     _login(client)
     _clear_cache()
     spec, _ = _emission_spec()
     good = _line_body(spec, 5007.0, 'emission')
-    cases = [   # (覆盖, 期望 http, 期望 code/reason/error 子串)
-        ({'spectrum': None}, 400, 'source_ambiguous'),                    # Q-23 双缺
-        ({'spectrum': spec, 'spectrum_id': 1}, 400, 'source_ambiguous'),  # Q-23 双给
+    cases = [   # (body override, expected http, expected code/reason/error substring)
+        ({'spectrum': None}, 400, 'source_ambiguous'),                    # Q-23 both missing
+        ({'spectrum': spec, 'spectrum_id': 1}, 400, 'source_ambiguous'),  # Q-23 both given
         ({'line_kind': None}, 400, 'line_kind_required'),                 # Q-18/E-09
-        ({'line_kind': 'both'}, 400, 'line_kind_required'),               # Q-18 词表
-        ({'line': {'lambda_rest_aa': 0}}, 400, 'lambda_rest_aa'),         # F-34 线心
+        ({'line_kind': 'both'}, 400, 'line_kind_required'),               # Q-18 vocabulary
+        ({'line': {'lambda_rest_aa': 0}}, 400, 'lambda_rest_aa'),         # F-34 line center
         ({'line': {}}, 400, 'lambda_rest_aa'),
         ({'window_halfwidth_aa': 0}, 400, 'window_halfwidth_aa'),
         ({'window_halfwidth_aa': 10 * C_LINE_WIN + 1}, 400, 'window_halfwidth_aa'),
         ({'baseline': {'order': -1}}, 400, 'baseline.order'),             # Q-15/F-62④
         ({'baseline': {'order': 8}}, 400, 'baseline.order'),
-        ({'baseline': {'order': 1, 'side_px': 5}}, 400, 'C_BASE_SIDE'),   # 钉死值显式拒
+        ({'baseline': {'order': 1, 'side_px': 5}}, 400, 'C_BASE_SIDE'),   # pinned value explicitly rejected
         ({'baseline': {'order': 1, 'iter': 1}}, 400, 'C_BASE_ITER'),
-        ({'profile': 'moffat'}, 400, 'profile'),                          # U-26 词表
+        ({'profile': 'moffat'}, 400, 'profile'),                          # U-26 vocabulary
         ({'profile': 'voigt'}, 400, 'voigt'),                             # Q-21/F-39/T-22
-        # sky_handling='subtract' 已随 P3c 真解锁（F-86/U-31）⇒ 200 走真实现，
-        # 其两态（成功扣除 / CA-37 退回 mask）由 test_l2_specphot_p3c.py 承载
+        # sky_handling='subtract' was truly unlocked with P3c (F-86/U-31) ⇒ 200 goes through the real implementation,
+        # and its two states (successful subtraction / CA-37 falling back to mask) are carried by test_l2_specphot_p3c.py
         ({'sky_handling': 'ignore'}, 400, 'sky_handling'),
-        ({'line_frame': 'airish'}, 400, 'line_frame'),                    # F-38 词表
+        ({'line_frame': 'airish'}, 400, 'line_frame'),                    # F-38 vocabulary
         ({'z': -0.1}, 400, 'z'),                                          # Q-12
         ({'n_boot': 0}, 400, 'n_boot'),                                   # Q-15
         ({'n_boot': 1001}, 400, 'n_boot'),
         ({'err_seed': 1.5}, 400, 'err_seed'),                             # Q-35
         ({'velocity_output': 'yes'}, 400, 'velocity_output'),
-        ({'diagnostics': {'absorber_ident': 'yes'}}, 400, '布尔'),        # Q-27
-        # U-48 随 P3d 真实现（501 已拆）：absorber_ident=True 合法（走闸门格）；
-        # 联动闸（W-35/U-48）：未开 absorber_ident 时另两项禁用 ⇒ E-14
+        ({'diagnostics': {'absorber_ident': 'yes'}}, 400, 'boolean'),        # Q-27
+        # U-48 goes real with P3d (the 501 has been removed): absorber_ident=True is legal (goes through the gate cells);
+        # linked gate (W-35/U-48): when absorber_ident is off, the other two are disabled ⇒ E-14
         ({'diagnostics': {'wing_logn': True}}, 400, 'u48_requires_absorber_ident'),
         ({'diagnostics': {'metal_sat_check': True}}, 400, 'u48_requires_absorber_ident'),
         ({'mask': '4860-4870'}, 400, 'mask'),
@@ -174,7 +142,7 @@ def test_api4_validation_rejections(client):
                              'feature_disabled'), (over, d)
         blob = json.dumps(d, ensure_ascii=False)
         assert needle in blob, (over, needle, blob[:300])
-    # E-09 的 wire code = metadata_required（§5.3），reason 钉死 line_kind_required
+    # The wire code of E-09 = metadata_required (§5.3), with the reason pinned to line_kind_required
     body = dict(good); body.pop('line_kind')
     r, d = _post(client, body)
     assert r.status_code == 400 and d['code'] == 'metadata_required' \
@@ -182,7 +150,7 @@ def test_api4_validation_rejections(client):
 
 
 def test_api4_rejects_unusable_sigma(client):
-    """零噪声完美谱：误差列判定退化 + 代理 σ ≈ 0 ⇒ 显式拒（不得以 0 冒充，TXT-23）。"""
+    'Zero-noise perfect spectrum: the error-column verdict degenerates + proxy σ ≈ 0 ⇒ explicit rejection (must not pass off 0 as real, TXT-23).'
     _login(client)
     lam = np.arange(4900.0, 5100.0, 1.0)
     spec = {'lam_aa': lam.tolist(), 'flux': (C0 * np.ones(lam.size)).tolist(),
@@ -191,40 +159,37 @@ def test_api4_rejects_unusable_sigma(client):
     assert r.status_code == 400 and d['reason'] == 'sigma_unavailable'
 
 
-# ─── 2. Q-20 vs F-72③ 调和（本切片的显式决定，三层各按其源文档断言） ─────────
+# 2. Q-20 vs F-72③ reconciliation (an explicit decision of this slice; each of the three layers asserts per its source document)
 
 def test_q20_f72_3_reconciliation_two_kinds(client):
-    """调和决定：wire reason 统一 mask_conflict（Q-20 字面），类属由 details 的
-    mask_conflict_kind/f72_reason 承担（F-72③/T-20 类属可辨），message 逐字保留
-    F-72③ 的两类措辞且互不相同（措辞不得混用，W-25 末句同纪律）。"""
+    "Reconciliation decision: the wire reason is uniformly mask_conflict (the Q-20 literal), the category is carried by details' mask_conflict_kind/f72_reason (the F-72③/T-20 categories stay distinguishable), and the message preserves the two F-72③ wordings verbatim and distinct from each other (the wordings must not be mixed; same discipline as the last sentence of W-25)."
     _login(client)
     _clear_cache()
-    # 发射 × 大气吸收带（O2 B 带 6867–6884）⇒ 拒（F-72③ 第一支）
+    # Emission × atmospheric absorption band (O2 B band 6867–6884) ⇒ reject (the first branch of F-72③)
     spec = _flat_spec(6200.0, 7600.0)
     r1, d1 = _post(client, _line_body(spec, 6875.0, 'emission'))
     assert r1.status_code == 400
-    assert d1['code'] == 'bad_request_state' and d1['reason'] == 'mask_conflict'   # Q-20 字面
-    assert d1['mask_conflict_kind'] == 'abs_band'                                  # F-72③ 类属
+    assert d1['code'] == 'bad_request_state' and d1['reason'] == 'mask_conflict'   # Q-20 literal
+    assert d1['mask_conflict_kind'] == 'abs_band'                                  # F-72③ category
     assert d1['f72_reason'] == 'line_center_in_abs_band'
-    assert '大气吸收带' in d1['error'] and '天光发射' not in d1['error']           # T-20 措辞
-    # 吸收 × 气辉线（[O I] 5577）⇒ 拒（F-72③ 第二支）
+    assert 'atmospheric absorption band' in d1['error'] and 'sky emission' not in d1['error']           # T-20 wording
+    # Absorption × airglow line ([O I] 5577) ⇒ reject (the second branch of F-72③)
     spec2 = _flat_spec(5000.0, 6200.0)
     r2, d2 = _post(client, _line_body(spec2, 5577.0, 'absorption'))
     assert r2.status_code == 400
     assert d2['reason'] == 'mask_conflict' and d2['mask_conflict_kind'] == 'skyline'
     assert d2['f72_reason'] == 'line_center_in_skyline'
-    assert '天光发射线' in d2['error'] and '大气吸收带' not in d2['error']
-    # 两类 message 互不相同（措辞不得混用），且都不等于 reason 的合并表述
+    assert 'sky emission line' in d2['error'] and 'atmospheric absorption band' not in d2['error']
+    # The two message kinds differ from each other (the wordings must not be mixed), and neither equals the merged wording of the reason
     assert d1['error'] != d2['error']
 
 
 def test_f72_3_non_rejected_combinations(client):
-    """调和决定的分档语义（Q-20 字面的 OR 拒按 F-72③ 分档实现）：
-    发射×气辉 与 吸收×吸收带 **不拒**——只可能因掩膜剔除/信噪走其它 reason。"""
+    'Tiered semantics of the reconciliation decision (the OR rejection of the Q-20 literal is implemented per the F-72③ tiers): emission×airglow and absorption×absorption band are **not rejected** — they can only hit other reasons via mask removal / signal-to-noise.'
     _login(client)
     _clear_cache()
-    # 发射 × 气辉：线心 6420 Å，窗 [6380,6460] 与 [O I] 6363 掩膜（6323–6403）
-    # 部分重叠 ⇒ 掩膜段被剔除但窗口不为空 ⇒ 正常测量（200），绝不以 mask_conflict 拒
+    # Emission × airglow: line center 6420 Å, window [6380,6460] against the [O I] 6363 mask (6323–6403)
+    # Partial overlap ⇒ the mask segment is removed but the window is not empty ⇒ normal measurement (200), never rejected as mask_conflict
     lam = np.arange(6100.0, 6600.0, 1.0)
     flux = C0 + 4e-15 * np.exp(-0.5 * ((lam - 6420.0) / 4.0) ** 2)
     noise = RNG.normal(0, 0.003, lam.size)
@@ -235,15 +200,15 @@ def test_f72_3_non_rejected_combinations(client):
     assert d['lines'][0]['detected'] is True
     assert d['lines'][0]['lambda_obs_vac_aa'] == pytest.approx(6420.0, abs=0.3)
     assert all(w.get('reason') != 'mask_conflict' for w in d['warnings'])
-    # 窗内确有被剔的气辉段（分档语义：剔除了但不拒测）
-    assert any(s['reason'].startswith('因天光发射排除')
+    # There really is a removed airglow segment inside the window (tiered semantics: removed but not refused for measurement)
+    assert any(s['reason'].startswith('Excluded due to sky emission')
                for s in d['lines'][0]['excluded_segments'])
-    # 发射 × 气辉（整窗被剔光）：F-72③ 不拒测，但窗口为空 ⇒ E-04 too_few_pixels
+    # Emission × airglow (the whole window removed): F-72③ does not refuse the measurement, but the window is empty ⇒ E-04 too_few_pixels
     spec2 = _flat_spec(5300.0, 5900.0)
     r2, d2 = _post(client, _line_body(spec2, 5577.0, 'emission'))
     assert r2.status_code == 400 and d2['code'] == 'band_unusable' \
         and 'too_few_pixels' in d2['reason']
-    # 吸收 × 吸收带：F-72③ 只拒发射×吸收带，吸收线允许在大气吸收带内测
+    # Absorption × absorption band: F-72③ only rejects emission×absorption band; absorption lines are allowed to be measured inside an atmospheric absorption band
     lam3 = np.arange(6500.0, 7200.0, 1.0)
     prof = 1.0 - 0.3 * np.exp(-0.5 * ((lam3 - 6900.0) / 8.0) ** 2)
     noise3 = RNG.normal(0, 0.003, lam3.size)
@@ -252,25 +217,25 @@ def test_f72_3_non_rejected_combinations(client):
     r3, d3 = _post(client, _line_body(spec3, 6900.0, 'absorption'))
     assert r3.status_code == 200, d3
     assert d3['lines'][0]['line_kind'] == 'absorption'
-    # 掩膜段在响应里逐段带类属措辞（F-35：因大气吸收排除/因天光发射排除）
+    # Mask segments carry their category wording segment by segment in the response (F-35: excluded due to atmospheric absorption / excluded due to sky emission)
     for seg in d3['lines'][0]['excluded_segments']:
-        assert seg['reason'].startswith(('因大气吸收排除', '因天光发射排除'))
+        assert seg['reason'].startswith(('Excluded due to atmospheric absorption', 'Excluded due to sky emission'))
 
 
 def test_q20_z_shifted_center_checked(client):
-    """Q-20「含 z 平移后」：z 平移把线心推进大气吸收带 ⇒ 同样拒（F-72③ 红移支）。"""
+    'Q-20 "including after z shift": a z shift pushes the line center into an atmospheric absorption band ⇒ likewise rejected (the redshift branch of F-72③).'
     _login(client)
     spec = _flat_spec(6200.0, 7600.0)
-    body = _line_body(spec, 6300.0, 'emission', z=0.09)   # 6300·1.09 = 6867 → O2 B 带边
+    body = _line_body(spec, 6300.0, 'emission', z=0.09)   # 6300·1.09 = 6867 → the edge of the O2 B band
     lam = np.asarray(body['spectrum']['lam_aa'])
     if not (6867.0 <= 6300.0 * 1.09 <= 6884.0):
-        pytest.skip('z 平移未落带内（表值变更时调整算例）')
+        pytest.skip('The z shift does not land inside the band (adjust the worked example if the table values change)')
     r, d = _post(client, body)
     assert r.status_code == 400 and d['reason'] == 'mask_conflict' \
         and d['mask_conflict_kind'] == 'abs_band'
 
 
-# ─── 3. 端到端真值回收（合成谱上传，与 API-2/3 同一装载管线） ─────────────────
+# 3. End-to-end true-value recovery (synthetic-spectrum upload; the same loading pipeline as API-2/3)
 
 def test_emission_line_recovery(client):
     _login(client)
@@ -281,11 +246,11 @@ def test_emission_line_recovery(client):
     assert r.status_code == 200, d
     row = d['lines'][0]
     assert row['detected'] is True
-    assert abs(row['lambda_obs_vac_aa'] - mu) < 0.2            # 线心回收
-    assert abs(row['ew_obs_aa'] - ew_true) / ew_true < 0.05    # EW 回收（闭式积分核）
+    assert abs(row['lambda_obs_vac_aa'] - mu) < 0.2            # Line-center recovery
+    assert abs(row['ew_obs_aa'] - ew_true) / ew_true < 0.05    # EW recovery (closed-form integral kernel)
     flux_true = amp * np.sqrt(2 * np.pi) * sig
     assert abs(row['line_flux'] - flux_true) / flux_true < 0.05
-    assert row['line_flux_err'] and row['line_flux_err'] > 0   # F-94⑤ 值键+误差键同批
+    assert row['line_flux_err'] and row['line_flux_err'] > 0   # F-94⑤ value keys + error keys in the same batch
     assert row['ew_err_aa'] and row['ew_err_aa'] > 0
     assert row['ew_err_form'] == 'two_term'
     terms = row['ew_err_terms']
@@ -293,12 +258,12 @@ def test_emission_line_recovery(client):
     assert row['err_source']['ew_obs_aa'] in ('closed_form', 'bootstrap')
     assert row['err_source']['line_flux'] in ('closed_form', 'bootstrap')
     assert d['lambda_center_obs_aa'] == pytest.approx(mu)
-    # §3.9.3.1 单线请求：ratio 族恒 null + 书面原因（不得出现孤儿误差键）
+    # §3.9.3.1 single-line request: the ratio family is always null + a written reason (orphan error keys must not appear)
     assert row['ratio'] is None and row['ratio_ref'] is None and row['ratio_err'] is None
-    assert any('线比' in n for n in row['notes'])
-    # 柱密度族：M-6 振子强度库未备 ⇒ null + 书面原因（F-71）
+    assert any('line ratios' in n.lower() for n in row['notes'])
+    # Column-density family: the M-6 oscillator-strength library is not provisioned ⇒ null + a written reason (F-71)
     assert row['column_density'] is None and row['f_oscillator'] is None
-    assert any('柱密度' in n for n in row['notes'])
+    assert any('column-density' in n.lower() for n in row['notes'])
 
 
 def test_absorption_line_depth_recovery(client):
@@ -308,10 +273,10 @@ def test_absorption_line_depth_recovery(client):
     assert r.status_code == 200, d
     row = d['lines'][0]
     assert row['detected'] is True
-    assert abs(row['depth'] - 0.4) < 0.02                       # depth 回收（比值量）
-    assert row['ew_signed_aa'] < 0                              # F-67 吸收恒负
+    assert abs(row['depth'] - 0.4) < 0.02                       # depth recovery (a ratio quantity)
+    assert row['ew_signed_aa'] < 0                              # F-67 absorption is always negative
     assert abs(abs(row['ew_signed_aa']) - row['ew_obs_aa']) < 1e-12
-    # F-67 互斥空值：吸收 line_flux 恒 null（写 0/负值都算实现错误）、发射 depth 恒 null
+    # F-67 mutually exclusive nulls: the absorption line_flux is always null (writing 0 or a negative value counts as an implementation error), and the emission depth is always null
     assert row['line_flux'] is None and row['line_flux_err'] is None \
         and row['line_flux_err_terms'] is None
     em_spec, _ = _emission_spec()
@@ -322,10 +287,10 @@ def test_absorption_line_depth_recovery(client):
 
 
 def test_snr_gate_nondetect_upper_limit(client):
-    """F-68/Q-19：snr_res < C_LINE_SNR_MIN ⇒ 不拟合，200 + 未检出 + 3σ 上限。"""
+    'F-68/Q-19: snr_res < C_LINE_SNR_MIN ⇒ no fitting; 200 + not detected + a 3σ upper limit.'
     _login(client)
     lam = np.arange(4800.0, 5200.0, 1.0)
-    flux = C0 * (1 + RNG.normal(0, 1.0, lam.size))              # 信噪极低（≈√3×1σ）
+    flux = C0 * (1 + RNG.normal(0, 1.0, lam.size))              # Very low signal-to-noise (≈√3×1σ)
     spec = {'lam_aa': lam.tolist(), 'flux': flux.tolist(),
             'flux_err': (flux * 1.0).tolist(), 'meta': {}}
     r, d = _post(client, _line_body(spec, 5007.0, 'emission'))
@@ -334,11 +299,11 @@ def test_snr_gate_nondetect_upper_limit(client):
     assert row['detected'] is False
     assert row['upper_limit_3sigma'] and row['upper_limit_3sigma'] > 0
     assert row['ew_obs_aa'] is None and row['lambda_obs_vac_aa'] is None
-    assert row['err_source']['upper_limit_3sigma'] == 'count'   # 免配对通道照常登记
+    assert row['err_source']['upper_limit_3sigma'] == 'count'   # Pairing-exempt channels are registered as usual
     assert any(w.get('reason') == 'snr_res_below_gate' for w in row['warnings'])
 
 
-# ─── 4. frame 闸门（W-25 两条独立）与 M-6 留位 ───────────────────────────────
+# 4. The frame gates (the two independent W-25 ones) and the M-6 reserved slot
 
 def test_m6_velocity_family_null_and_gate_structure(client):
     _login(client)
@@ -347,15 +312,15 @@ def test_m6_velocity_family_null_and_gate_structure(client):
     assert r.status_code == 200, d
     row = d['lines'][0]
     for k in ('vel_fwhm_kms', 'vel_shift_kms', 'z_fit', 'fwhm_intr_aa'):
-        assert row[k] is None, k                                # M-6：恒 null（T-51 skip 前提）
-    assert row['velocity_family_note']                          # 留位理由在场
+        assert row[k] is None, k                                # M-6: always null (the T-51 skip premise)
+    assert row['velocity_family_note']                          # The reserved-slot reason is present
     g = d['frame_gates']
     assert g['vel_outputs_enabled'] is False
     assert g['w25_1_line_side']['line_frame'] is None
     assert g['w25_1_line_side']['verified'] is False
     assert g['w25_1_line_side']['reason'] == 'line_frame_unverified'
-    assert g['w25_2_spectrum_side']['blocked'] is False         # 谱级 vacuum ⇒ 不拦
-    # line_frame 核对后回显（F-38 逐条）
+    assert g['w25_2_spectrum_side']['blocked'] is False         # Spectrum-level vacuum ⇒ no blocking
+    # line_frame echoed after verification (item by item per F-38)
     body = _line_body(spec, 5007.0, 'emission', line_frame='vacuum')
     _, d2 = _post(client, body)
     assert d2['lines'][0]['line_frame'] == 'vacuum'
@@ -363,58 +328,56 @@ def test_m6_velocity_family_null_and_gate_structure(client):
 
 
 def test_w25_strong_submit_two_independent_gates(client):
-    """velocity_output 强提交：①线表侧 line_frame_unverified（线表文案）与
-    ②谱级 lambda_frame_unknown（谱的波长轴文案）互不相同、都不与 mask_conflict
-    混用；①②同违时线表侧先判（F-38 逐条系统差更根本）。"""
+    "velocity_output forced submission: ① the line-list side line_frame_unverified (line-list wording) and ② the spectrum-level lambda_frame_unknown (the spectrum's wavelength-axis wording) differ from each other and neither is mixed with mask_conflict; when ① and ② are both violated, the line-list side is judged first (the per-item systematics of F-38 are more fundamental)."
     _login(client)
     spec, _ = _emission_spec()
-    # ①：line_frame null（默认）
+    # ①: line_frame null (default)
     r1, d1 = _post(client, _line_body(spec, 5007.0, 'emission', velocity_output=True))
     assert r1.status_code == 400
     assert d1['reason'] == 'line_frame_unverified'
-    assert '线表' in d1['error'] and 'lambda_frame' not in d1['reason']
-    # ②：line_frame 已核对、谱级 unknown
+    assert 'line-table' in d1['error'] and 'lambda_frame' not in d1['reason']
+    # ②: line_frame verified, spectrum level unknown
     spec_u = _emission_spec()[0]
     spec_u['meta']['lambda_frame'] = 'unknown'
     r2, d2 = _post(client, _line_body(spec_u, 5007.0, 'emission',
                                       velocity_output=True, line_frame='vacuum'))
     assert r2.status_code == 400
     assert d2['reason'] == 'lambda_frame_unknown'
-    # 文案主体说谱的波长轴（②谱级），并显式声明与线表侧是两道独立的门（不合并）
-    assert '波长轴' in d2['error'] and '谱级' in d2['error'] \
-        and '两道独立的门' in d2['error']
-    # 两支 reason/文案互不相同，且都不与 mask_conflict 混用（W-25 末句）
+    # The message body speaks of the spectrum's wavelength axis (② spectrum level) and explicitly declares that it and the line-list side are two independent gates (not merged)
+    assert 'wavelength axis' in d2['error'] and 'spectrum-level' in d2['error'].lower() \
+        and 'two independent gates' in d2['error']
+    # The two reason/message branches differ from each other, and neither is mixed with mask_conflict (the last sentence of W-25)
     assert d1['reason'] != d2['reason'] and d1['error'] != d2['error']
     assert d1['reason'] != 'mask_conflict' and d2['reason'] != 'mask_conflict'
-    # ①②同违 ⇒ 线表侧先判
+    # Both ① and ② violated ⇒ the line-list side is judged first
     spec_u2 = _emission_spec()[0]
     spec_u2['meta']['lambda_frame'] = 'unknown'
     r3, d3 = _post(client, _line_body(spec_u2, 5007.0, 'emission', velocity_output=True))
     assert r3.status_code == 400 and d3['reason'] == 'line_frame_unverified'
 
 
-# ─── 5. §4.2 LineResult 键集 + ST-3 缓存确定性 ───────────────────────────────
+# 5. The §4.2 LineResult key set + ST-3 cache determinism
 
 _42_KEYS = {
-    # 身份与帧
+    # Identity and frame
     'line_kind', 'species', 'lambda_rest_vac_aa', 'lambda_obs_vac_aa', 'line_frame',
     'model', 'params', 'fwhm_obs_aa', 'fwhm_intr_aa', 'vel_fwhm_kms', 'vel_shift_kms',
     'r_source', 'line_flux', 'depth',
-    # EW 族（F-94⑤ 补齐集：值键与误差键同批）
+    # EW family (the F-94⑤ completion set: value keys and error keys in the same batch)
     'ew_signed_aa', 'ew_obs_aa', 'ew_rest_aa', 'ew_err_aa',
     'lambda_err_aa', 'vel_shift_err_kms', 'fwhm_obs_err_aa', 'fwhm_intr_err_aa',
     'vel_fwhm_err_kms', 'ew_rest_err_aa', 'line_flux_err', 'depth_err_lo',
     'depth_err_hi', 'ratio', 'ratio_ref', 'ratio_err', 'column_density_err',
-    # 检出门与柱密度族
+    # Detection gate and column-density family
     'snr_res', 'snr_def', 'detected', 'upper_limit_3sigma', 'column_density',
     'column_density_lower_bound', 'f_oscillator', 'f_source',
-    # 口径与簿记
+    # Convention and bookkeeping
     'sky_subtracted', 'baseline', 'baseline_type', 'mask_applied', 'notes',
     'err_source', 'err_scope', 'ew_err_form', 'ew_err_terms', 'engine',
     'engine_status', 'cov_method', 'rho_used', 'cond_G', 'infl',
     'sigma_theta_raw', 'err_seed', 'n_boot', 'rng_algo', 'warnings',
-    # P3b/P3c 新增簿记键（恒在场）：F-86 扣除信息块（mask 路径 null）、
-    # F-58 误差预算外分量下限集、F-95① 的 depth 梯度口径（voigt=fd）
+    # P3b/P3c added bookkeeping keys (always present): the F-86 subtraction information block (null on the mask path),
+    # the F-58 lower-bound set for out-of-budget error components, and the F-95① depth gradient convention (voigt=fd)
     'sky_subtract', 'not_in_budget', 'depth_err_delta',
 }
 
@@ -427,16 +390,16 @@ def test_line_result_key_set_and_top_level(client):
     assert r.status_code == 200, d
     row = d['lines'][0]
     missing = _42_KEYS - set(row)
-    assert not missing, f'§4.2 LineResult 缺键：{sorted(missing)}'
+    assert not missing, f"§4.2 LineResult missing keys: {sorted(missing)}"
     assert set(row['baseline']) >= {'type', 'order', 'cond_2', 'n_nodes'}
     assert set(row['mask_applied']) == {'abs_table', 'emis_table'}
-    # 谱级契约：双哈希 + 框架闸门结构 + diagnostics 占位恒在场（F-105①）
+    # Spectrum-level contract: dual hashes + frame-gate structure + the diagnostics placeholder always present (F-105①)
     for k in ('spec_phot_version', 'spectrum_source', 'spec_hash', 'mask_hash',
               'preprocess', 'frame_gates', 'lines', 'diagnostics', 'warnings'):
         assert k in d, k
-    # F-105①/T-72①②：五键恒在场（P3d 评审 P1-3 追加 absorber_system_masked，
-    # §4.2 键位）；全关（未带 diagnostics）时 systems 空数组、forest_stats 恒
-    # null、reasons 闭集非空、cross_link_gate 取"未启用"值、顶层掩膜并集空
+    # F-105①/T-72①②: five keys always present (the P3d review P1-3 added absorber_system_masked,
+    # §4.2 key slots); with everything off (no diagnostics passed), systems is an empty array, forest_stats is always
+    # null, reasons is a non-empty closed set, cross_link_gate takes the "not enabled" value, and the top-level mask union is empty
     assert set(d['diagnostics']) == {'absorber_systems', 'forest_stats',
                                      'forest_stats_reasons', 'cross_link_gate',
                                      'absorber_system_masked'}
@@ -453,25 +416,25 @@ def test_line_result_key_set_and_top_level(client):
 
 
 def test_cache_determinism_and_seed(client):
-    """ST-3：同请求逐字节命中缓存；err_seed 换值 ⇒ 数值路径同、seed 回显不同（Q-35）。"""
+    'ST-3: the same request hits the cache byte-for-byte; changing err_seed ⇒ the numeric path is the same, the echoed seed differs (Q-35).'
     _login(client)
     _clear_cache()
     spec, _ = _emission_spec()
     body = _line_body(spec, 5007.0, 'emission', n_boot=8)
     r1, d1 = _post(client, body)
     r2, d2 = _post(client, dict(body))
-    assert r1.get_data() == r2.get_data()                       # 缓存逐字节同
+    assert r1.get_data() == r2.get_data()                       # Cache byte-identical
     b3 = dict(body); b3['err_seed'] = 99
     _, d3 = _post(client, b3)
     assert d3['lines'][0]['err_seed'] == 99 and d1['lines'][0]['err_seed'] == 7
-    # err_seed=null ⇒ spec_hash 派生并回显实际值（Q-35①；pcg64 构造式）
+    # err_seed=null ⇒ derived from spec_hash and the actual value echoed (Q-35①; the pcg64 constructor form)
     b4 = dict(body); b4.pop('err_seed')
     _, d4 = _post(client, b4)
     assert isinstance(d4['lines'][0]['err_seed'], int)
     assert d4['lines'][0]['rng_algo'] == 'pcg64'
 
 
-# ─── 6. §4.3 谱线导出列序（前端 export.js，源码级冻结断言） ──────────────────
+# 6. The §4.3 spectral-line export column order (front-end export.js, source-level frozen assertion)
 
 _43_LINE_COLS = (
     'species, line_kind, lambda_rest_vac_aa, lambda_obs_vac_aa, line_frame, model, '
@@ -488,42 +451,42 @@ _43_LINE_COLS = (
 
 
 def test_export_lines_csv_column_order_frozen():
-    """§4.3 第二块列序逐字（发布即冻结，F-45）；TXT-11/TXT-23 头与双哈希在场。"""
+    '§4.3 second-block column order verbatim (frozen upon release, F-45); the TXT-11/TXT-23 header and the dual hashes present.'
     with open(os.path.join(_FE_ROOT, 'export.js'), encoding='utf-8') as fh:
         src = fh.read()
     m = re.search(r'const L_COLS = \[(.*?)\];', src, re.S)
-    assert m, 'export.js 缺 L_COLS（§4.3 谱线导出块）'
+    assert m, 'export.js missing L_COLS (the §4.3 spectral-line export block)'
     cols = re.findall(r"'([^']+)'", m.group(1))
     assert cols == [c.strip() for c in _43_LINE_COLS.split(',')], \
-        '§4.3 谱线导出列序漂移（F-45：新增列只能追加在 spec_phot_version 之前）'
+        '§4.3 spectral-line export column order drift (F-45: new columns may only be appended before spec_phot_version)'
     assert 'exportLinesCsv' in src
-    assert 'TXT11' in src and 'TXT23' in src            # 首行声明 + 表头误差口径
-    assert 'mask_hash' in src and 'preprocess_hash' in src   # 双哈希进 # 头
-    # W-25 两条闸门在导出件头各占一行、不得合并表述
+    assert 'TXT11' in src and 'TXT23' in src            # First-line declaration + header uncertainty convention
+    assert 'mask_hash' in src and 'preprocess_hash' in src   # Dual hashes into the # header
+    # The two W-25 gates each occupy one line in the export header and must not be merged into one statement
     assert 'W-25①' in src and 'W-25②' in src
 
 
 def test_frontend_s3_tab_enabled_and_wizard_present():
-    """S3 页签解禁（U-03）+ 三步向导 + vel_* 控件禁用（M-6）+ E-09 闸（W-23）。"""
+    'S3 tab unlocked (U-03) + three-step wizard + vel_* controls disabled (M-6) + the E-09 gate (W-23).'
     with open(os.path.join(_FE_ROOT, 'workbench.js'), encoding='utf-8') as fh:
         wb = fh.read()
     assert "data-disabled" not in wb.split("item('s3'")[1].split('}')[0], \
-        'S3 页签仍禁用（P3 切片 2 起解禁）'
+        'S3 tab still disabled (unlocked from P3 slice 2)'
     assert 'lines_ui.js' in wb
     with open(os.path.join(_FE_ROOT, 'lines_ui.js'), encoding='utf-8') as fh:
         ui = fh.read()
-    for needle in ("'选线区'", "'定基线'", "'拟合轮廓'",      # U-23 三步
+    for needle in ("'选线区'", "'定基线'", "'拟合轮廓'",      # U-23 three steps
                    'line_kind_required' if 'line_kind_required' in ui else 'E-09',
-                   'sp-lkind',                                # U-30 线型必选
-                   'vel_* 禁用',                # vel_* 禁用位（M-6；d6e887e 起为
-                                                # line_frame 下拉默认 null + M6_TIP
-                                                # ⚠提示，velocity_output 占位已移除）
+                   'sp-lkind',                                # U-30 line type required
+                   'vel_* 控件禁用',                # vel_* disabled slot (M-6; since d6e887e it is
+                                                # the line_frame dropdown defaulting to null + M6_TIP
+                                                # the ⚠ hint, and the velocity_output placeholder has been removed)
                    'M-6',
-                   'w25_1_line_side', 'w25_2_spectrum_side',   # W-25①/② 闸门行
-                                                # （行首编号 b567e9e 剥除，按 wire
-                                                #  键名锚「线表侧/谱级」两行仍在）
+                   'w25_1_line_side', 'w25_2_spectrum_side',   # W-25①/② gate rows
+                                                # (leading numbering stripped by b567e9e; anchored on wire
+                                                # key names, the "line-list side / spectrum level" two rows remain)
                    'TXT-8', 'TXT-15',
                    'exportLinesCsv'):
         assert needle in ui, needle
-    assert re.search(r'checkbox[^>]*disabled', ui)   # 控件禁用位仍在（U-48 无 R 连带）
-    # 掩膜冲突双 reason 词表在前端不得出现合并表述（mask_conflict 只属后端 wire 层）
+    assert re.search(r'checkbox[^>]*disabled', ui)   # The control disabled slot remains (U-48 has no R coupling)
+    # The dual-reason vocabulary of mask conflicts must not appear merged in the front end (mask_conflict belongs only to the back-end wire layer)

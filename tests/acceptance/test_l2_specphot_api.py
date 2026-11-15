@@ -1,19 +1,4 @@
-"""L2: specphot HTTP 契约（Flask test_client；只读路径 + 伪造 session 的 POST 契约）。
-
-覆盖（02 §5）：
-  A-3/A-5     未到期端点显式 jsonify（501/E-13）；所有响应带 spec_phot_version + warnings[]
-  API-1       meta：无 spectrum_id ⇒ requires_spectrum + 谱级 null；带 id ⇒ 口径两键/
-              flux_median_cgs/lambda_frame/read_stats/n_catalog_anchors；坏 id ⇒ 404
-  API-5       curve/<id>：点集峰值归一、Å 升序、curve_kind 走 registry；未知/无曲线波段 ⇒ E-14/E-04
-  API-6       health：deps 三键 + 闸门余量 + 缓存条目数（M-7）
-  API-7       parse：形状/单位判定/format_hint 闸（F-76）/闸门忙 ⇒ 429（ST-1/ST-12）
-  API-8       ebv：非法坐标 ⇒ E-14 bad_coordinates 且文案含示例；图不可用 ⇒ 200 + CA-23（A-8）；
-              T-46：HMS 与十进制度同 E(B−V)（4 位小数）
-  鉴权        2026-10-05 起五个 POST 端点（parse/ebv/photometry/continuum/line）对
-              未登录访客放开（全链只读计算）；访客打到的是参数校验而非 401
-              （API-2 契约主体见 test_l2_specphot_photometry.py）
-不写库；ebv 只走宿主 extinction 的只读查询（Q-30）。
-"""
+"L2: specphot's HTTP contract (a Flask test_client; read-only paths + POST contracts with a faked session). Coverage (02 §5): A-3/A-5: not-yet-due endpoints jsonify explicitly (501/E-13); all responses carry spec_phot_version + warnings[]. API-1 meta: no spectrum_id ⇒ requires_spectrum + spectrum-level nulls; with an id ⇒ the two convention keys / flux_median_cgs/lambda_frame/read_stats/n_catalog_anchors; a bad id ⇒ 404. API-5 curve/<id>: point sets peak-normalized, Å ascending, curve_kind via the registry; unknown/curve-less bands ⇒ E-14/E-04. API-6 health: deps' three keys + the gate slack + the cache entry count (M-7). API-7 parse: shape/unit verdicts/the format_hint gate (F-76)/a busy gate ⇒ 429 (ST-1/ST-12). API-8 ebv: invalid coordinates ⇒ E-14 bad_coordinates with the copy containing an example; an unavailable map ⇒ 200 + CA-23 (A-8); T-46: HMS and decimal degrees give the same E(B−V) (4 decimals). Auth: since 2026-10-05 the five POST endpoints (parse/ebv/photometry/continuum/line) are open to unauthenticated visitors (read-only computation end to end); what visitors hit is parameter validation, not 401 (API-2's contract body is in test_l2_specphot_photometry.py). No database writes; ebv goes only through the host extinction's read-only query (Q-30)."
 import json
 
 import pytest
@@ -35,7 +20,7 @@ def client():
 
 def _json(resp):
     assert resp.headers.get('Content-Type', '').startswith('application/json'), \
-        f'{resp.request.path} 不是 JSON 响应'
+        f"{resp.request.path} is not a JSON response"
     return json.loads(resp.get_data(as_text=True))
 
 
@@ -47,7 +32,7 @@ def _login(client):
 
 
 def _logout(client):
-    """module 级 client 的登录态会跨用例残留，访客（未登录）用例前必须显式清掉。"""
+    'The login state of the module-level client leaks across cases; it must be explicitly cleared before guest (not-logged-in) cases.'
     with client.session_transaction() as s:
         s.clear()
 
@@ -56,7 +41,7 @@ VALID_TEXT = ('# wavelength_unit: angstrom\n# redshift: 0.5\n'
               + '\n'.join(f'{4000 + i * 10} {1e-15 * (1 + i * 0.01)}' for i in range(12)))
 
 
-# ─── A-5 / T-26（子集）：响应恒带 spec_phot_version 与 warnings ─────────
+# A-5 / T-26 (subset): responses always carry spec_phot_version and warnings
 
 def test_a5_every_response_carries_version_and_warnings(client):
     _login(client)
@@ -64,10 +49,10 @@ def test_a5_every_response_carries_version_and_warnings(client):
         client.get('/api/specphot/health'),
         client.get('/api/specphot/meta'),
         client.get('/api/specphot/curve/V'),
-        client.get('/api/specphot/meta?spectrum_id=99999'),          # 404 错误响应同要求
+        client.get('/api/specphot/meta?spectrum_id=99999'),          # 404 error responses are held to the same requirement
         client.post('/api/specphot/parse', json={'text': VALID_TEXT}),
-        client.post('/api/specphot/parse', json={'text': '1 2'}),    # 400 错误响应同要求
-        client.post('/api/specphot/photometry', json={}),            # 400 校验错误同要求
+        client.post('/api/specphot/parse', json={'text': '1 2'}),    # 400 error responses are held to the same requirement
+        client.post('/api/specphot/photometry', json={}),            # 400 validation errors are held to the same requirement
     ]
     for r in responses:
         d = _json(r)
@@ -80,7 +65,7 @@ def test_a5_every_response_carries_version_and_warnings(client):
 def test_api6_health_shape(client):
     d = _json(client.get('/api/specphot/health'))
     assert d['spec_phot_version']
-    # M-7：deps 三键必须与实测环境逐键一致（本机 burst_advocate 三者皆可导入）
+    # M-7: the three deps keys must match the measured environment key by key (on this machine all three of burst_advocate are importable)
     assert set(d['deps']) == {'astropy', 'dust_extinction', 'dustmaps'}
     assert all(isinstance(v, bool) for v in d['deps'].values())
     assert d['gate']['max'] == 1 and d['gate']['free'] in (0, 1)
@@ -99,7 +84,7 @@ def test_api1_meta_without_spectrum_id(client):
     cov = d['curve_coverage']
     assert cov['n_bands'] == len(d['bands'])
     assert cov['n_with_curve'] == sum(1 for b in d['bands'] if b['has_curve'])
-    # M-1 自洽：registry 的 29 个 id 与 DB 有曲线波段一一对应
+    # M-1 self-consistency: the 29 ids of registry correspond one-to-one with the bands that have curves in the DB
     assert cov['n_registered'] == len(registry.CURVE_REGISTRY)
     assert cov['unregistered_with_curve'] == []
     assert cov['registry_fingerprint'] == registry.registry_fingerprint()
@@ -111,10 +96,10 @@ def test_api1_meta_with_spectrum_id(client):
     assert d['requires_spectrum'] is False
     sp = d['spectrum']
     assert sp['spectrum_id'] == sid
-    assert sp['lambda_frame'] == 'vacuum'                  # F-79①：库内谱已是真空
+    assert sp['lambda_frame'] == 'vacuum'                  # F-79①: in-database spectra are already vacuum
     assert sp['lambda_frame_converted'] == 'host'
-    assert sp['flux_median_cgs'] is not None               # V-17 回显
-    assert 'flux_type' in sp and 'u_fluxes' in sp          # 口径两键（M-3 文件侧）
+    assert sp['flux_median_cgs'] is not None               # V-17 echo
+    assert 'flux_type' in sp and 'u_fluxes' in sp          # The two convention keys (the M-3 file side)
     assert sp['read_stats']['n_points'] == sp['n_points']
     assert isinstance(sp['n_catalog_anchors'], int) and sp['n_catalog_anchors'] >= 0
     assert sp['spec_hash']
@@ -135,8 +120,8 @@ def test_api5_curve_shape_and_normalization(client):
     assert d['source_note']
     lam, t = d['lam_aa'], d['t']
     assert d['n_points'] == len(lam) == len(t)
-    assert all(lam[i + 1] > lam[i] for i in range(len(lam) - 1))   # Å 升序
-    assert max(t) == pytest.approx(1.0)                            # 峰值归一
+    assert all(lam[i + 1] > lam[i] for i in range(len(lam) - 1))   # Ascending Å
+    assert max(t) == pytest.approx(1.0)                            # Peak normalization
     assert all(x >= 0 for x in t)
 
 
@@ -159,7 +144,7 @@ def test_api5_curve_filter_without_curve(client):
 # ─── API-7：parse ───────────────────────────────────────────────────────
 
 def test_api7_open_to_guest(client):
-    """2026-10-05 放开：未登录访客可解析上传/粘贴件（只读计算链第一环）。"""
+    '2026-10-05 opening: not-logged-in guests may parse uploaded/pasted material (the first link of the read-only computation chain).'
     _logout(client)
     r = client.post('/api/specphot/parse', json={'text': VALID_TEXT})
     d = _json(r)
@@ -192,7 +177,7 @@ def test_api7_three_columns(client):
 
 
 def test_api7_format_hint_gate(client):
-    """F-76 P2+ 后闭集 {txt, fits, ecsv}；表外值仍 E-14 upload_format_unsupported。"""
+    'After P2+ of F-76 the closed set is {txt, fits, ecsv}; values outside the table still give E-14 upload_format_unsupported.'
     _login(client)
     r = client.post('/api/specphot/parse', json={'text': VALID_TEXT, 'format_hint': 'hdf5'})
     d = _json(r)
@@ -200,7 +185,7 @@ def test_api7_format_hint_gate(client):
     assert d['reason'] == 'upload_format_unsupported'
 
 
-# ─── API-7：FITS/ECSV 分支（P2+，F-76/T-81；载体现造于内存，不落盘） ───
+# API-7: FITS/ECSV branches (P2+, F-76/T-81; the carriers are fabricated in memory, not written to disk)
 
 _UP_ROWS = [[4000.0 + i * 10, 1e-15 * (1 + i * 0.01), 1e-16] for i in range(12)]
 
@@ -253,14 +238,14 @@ def test_api7_fits_sniffed_without_hint(client):
     _login(client)
     r = client.post('/api/specphot/parse', json={'content_b64': _up_fits_b64()})
     d = _json(r)
-    assert r.status_code == 200 and d['format'] == 'fits'      # magic bytes 探测
+    assert r.status_code == 200 and d['format'] == 'fits'      # magic bytes detection
 
 
 def test_api7_ecsv_upload_via_text(client):
     _login(client)
     r = client.post('/api/specphot/parse', json={'text': _up_ecsv_text()})
     d = _json(r)
-    assert r.status_code == 200 and d['format'] == 'ecsv'      # '# %ECSV' 头探测
+    assert r.status_code == 200 and d['format'] == 'ecsv'      # '# %ECSV' header detection
     assert d['n_points'] == 12 and d['meta']['z'] == 0.5
     assert d['meta_provenance']['z'] == 'file'
     assert d['flux_err'] == [r[2] for r in _UP_ROWS]
@@ -272,12 +257,12 @@ def test_api7_format_mismatch_is_rejected(client):
                     json={'text': VALID_TEXT, 'format_hint': 'ecsv'})
     d = _json(r)
     assert r.status_code == 400
-    assert d['reason'] == 'upload_format_unsupported'           # 探测结果与 hint 不符
+    assert d['reason'] == 'upload_format_unsupported'           # The detection result disagrees with the hint
     r = client.post('/api/specphot/parse',
                     json={'format_hint': 'fits', 'text': VALID_TEXT})
     d = _json(r)
     assert r.status_code == 400
-    assert d['reason'] == 'upload_unparseable'                  # fits 缺 content_b64
+    assert d['reason'] == 'upload_unparseable'                  # fits missing content_b64
 
 
 def test_api7_bad_base64_and_bad_magic(client):
@@ -292,11 +277,11 @@ def test_api7_bad_base64_and_bad_magic(client):
                           'content_b64': base64.b64encode(b'NOTAFITS').decode()})
     d = _json(r)
     assert r.status_code == 400
-    assert d['reason'] == 'upload_format_unsupported'           # 缺 SIMPLE magic
+    assert d['reason'] == 'upload_format_unsupported'           # Missing SIMPLE magic
 
 
 def test_api7_fits_ambiguous_hdu_names_candidates(client):
-    """T-81② 经 HTTP：多扩展 ⇒ E-14 且错误点名候选扩展，不代选。"""
+    'T-81② over HTTP: multiple extensions ⇒ E-14 and the error names the candidate extensions, without picking one for the user.'
     import io
     import base64
     import numpy as np
@@ -316,7 +301,7 @@ def test_api7_fits_ambiguous_hdu_names_candidates(client):
     assert r.status_code == 400
     assert d['reason'] == 'ambiguous_hdu'
     assert 'OBS' in d['error'] and 'MODEL' in d['error'] and 'hdu' in d['error']
-    # 用户指定 hdu 后通过
+    # Passes once the user specifies hdu
     r = client.post('/api/specphot/parse',
                     json={'format_hint': 'fits',
                           'content_b64': base64.b64encode(buf.getvalue()).decode(),
@@ -342,7 +327,7 @@ def test_api7_gate_busy_is_429(client):
         r = client.post('/api/specphot/parse', json={'text': VALID_TEXT})
         d = _json(r)
         assert r.status_code == 429
-        assert d['code'] == 'server_busy'                       # ST-1/ST-12：不排队
+        assert d['code'] == 'server_busy'                       # ST-1/ST-12: no queueing
     finally:
         specphot._compute_gate.release()
 
@@ -350,7 +335,7 @@ def test_api7_gate_busy_is_429(client):
 # ─── API-8：ebv ─────────────────────────────────────────────────────────
 
 def test_api8_open_to_guest(client):
-    """2026-10-05 放开：未登录访客可查 E(B−V)（尘埃图不可用也回 200+CA-23，A-8）。"""
+    '2026-10-05 opening: not-logged-in guests may query E(B−V) (when the dust map is unavailable it still returns 200+CA-23, A-8).'
     _logout(client)
     r = client.post('/api/specphot/ebv', json={'ra': '12:34:56.7', 'dec': '-05:06:07'})
     d = _json(r)
@@ -363,7 +348,7 @@ def test_api8_bad_coordinates_e14_with_example(client):
     d = _json(r)
     assert r.status_code == 400
     assert d['code'] == 'bad_request_state' and d['reason'] == 'bad_coordinates'
-    assert '12:34:56.7' in d['error']                           # 文案含示例（T-46）
+    assert '12:34:56.7' in d['error']                           # The message contains an example (T-46)
 
 
 def test_api8_map_unavailable_is_200_ca23(client, monkeypatch):
@@ -372,7 +357,7 @@ def test_api8_map_unavailable_is_200_ca23(client, monkeypatch):
                         lambda: {'available': False, 'error': 'test-forced'})
     r = client.post('/api/specphot/ebv', json={'ra': '12:34:56.7', 'dec': '-05:06:07'})
     d = _json(r)
-    assert r.status_code == 200                                 # A-8：不是 500
+    assert r.status_code == 200                                 # A-8: not a 500
     assert d['available'] is False and d['ebv'] is None
     assert 'CA-23' in [w['code'] for w in d['warnings']]
 
@@ -380,9 +365,9 @@ def test_api8_map_unavailable_is_200_ca23(client, monkeypatch):
 _DUST_OK = extinction.status()['available']
 
 
-@pytest.mark.skipif(not _DUST_OK, reason='尘埃图不可用（M-7 环境缺 dustmaps 数据）')
+@pytest.mark.skipif(not _DUST_OK, reason='Dust map unavailable (the M-7 environment lacks dustmaps data)')
 def test_api8_hms_and_decimal_give_same_ebv(client):
-    """T-46：合法 HMS 与十进制度各一例 ⇒ 同 E(B−V)（4 位小数，宿主 _ebv_cache 口径）"""
+    'T-46: one valid HMS and one decimal-degree example each ⇒ the same E(B−V) (4 decimal places, the host _ebv_cache convention)'
     _login(client)
     d1 = _json(client.post('/api/specphot/ebv', json={'ra': '12:34:56.7', 'dec': '-05:06:07'}))
     d2 = _json(client.post('/api/specphot/ebv', json={'ra': '188.7362', 'dec': '-5.102'}))
@@ -394,14 +379,14 @@ def test_api8_hms_and_decimal_give_same_ebv(client):
     assert isinstance(d1['cold_start_ms'], int)
 
 
-# ─── 计算端点鉴权（2026-10-05 起对未登录访客放开，全链只读计算） ──────────
-# 历史注：API-3/4 的 501 占位契约测试已随真实现退役（P2 2b 起 API-3 见
-# backend/specphot/continuum_api.py，P3 切片 2 起 API-4 见 lines_api.py；
-# API-4 契约测试在 test_l2_specphot_lines_api.py，U-48 诊断三键仍走
+# Computation endpoint authentication (opened to not-logged-in guests as of 2026-10-05; the whole chain is read-only computation)
+# Historical note: the 501 placeholder contract tests for API-3/4 were retired with the real implementations (from P2 2b, API-3 is at
+# backend/specphot/continuum_api.py, and from P3 slice 2 API-4 is at lines_api.py;
+# the API-4 contract tests are in test_l2_specphot_lines_api.py, and the three U-48 diagnostics keys still go through the
 # E-13/501 phase='P3d'）。
 
 def test_compute_endpoints_open_to_guest(client):
-    """三个计算端点对未登录访客不再 401；空体 ⇒ 400 参数校验（E-14 族）。"""
+    'three computation endpoints, which no longer return 401 to not-logged-in guests; empty body ⇒ 400 parameter validation (E-14 family).'
     _logout(client)
     for path in ('/api/specphot/photometry', '/api/specphot/continuum', '/api/specphot/line'):
         r = client.post(path, json={})

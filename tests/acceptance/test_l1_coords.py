@@ -1,14 +1,4 @@
-"""L1: 坐标解析（十进制度 ↔ 时分秒）。
-
-契约（backend/coords.py 模块头）：
-  - 纯数字（int/float/数字字符串）一律按十进制度
-  - 含 h/m/s、冒号或空格分隔的串按时分秒；RA 以小时角、Dec 以度
-  - RA 归一化到 [0, 360)；Dec 限 [-90, 90]
-  - 空值 → None；非法 → ValueError（路由层转 400）
-
-易错点（本文件重点盯的）：同一个 "12:34:56.7" 在 RA 下是小时角（×15），
-在 Dec 下是度 —— 单位混淆会给出 15 倍偏差。
-"""
+'L1: coordinate parsing (decimal degrees ↔ hours-minutes-seconds). Contract (backend/coords.py module header): - pure numbers (int/float/numeric strings) are always taken as decimal degrees - strings with h/m/s or separated by colons/spaces are taken as hours-minutes-seconds; RA in hour angle, Dec in degrees - RA normalized to [0, 360); Dec limited to [-90, 90] - empty → None; invalid → ValueError (the route layer converts to 400) Pitfall (what this file watches for): the same "12:34:56.7" is hour angle under RA (×15) but degrees under Dec — unit confusion gives a 15× discrepancy.'
 import pytest
 
 from coords import parse_dec, parse_ra
@@ -38,7 +28,7 @@ def test_ra_is_normalised_into_0_360():
 # ── Dec ───────────────────────────────────────────────────────────────
 
 def test_dec_sexagesimal_is_degrees():
-    """+41:16:09 = 41.2691667°（不是小时角）"""
+    '+41:16:09 = 41.2691667° (not hour angle)'
     assert parse_dec('+41:16:09') == pytest.approx(41.2691667, abs=1e-6)
     assert parse_dec('12 34 56.7') == pytest.approx(12.5824167, abs=1e-6)
 
@@ -55,12 +45,12 @@ def test_dec_limits_are_inclusive():
 
 @pytest.mark.parametrize('bad', [90.0001, -90.0001, 91, -180, '12h34m'])
 def test_dec_out_of_range_raises(bad):
-    """含小时的串按度解析会得到 >90 的数值，被范围检查拦下（报范围错）"""
+    'A string with hours parsed as degrees gives a value >90, caught by the range check (a range error is reported)'
     with pytest.raises(ValueError):
         parse_dec(bad)
 
 
-# ── 空值与非法输入 ─────────────────────────────────────────────────────
+# Empty values and invalid input
 
 @pytest.mark.parametrize('empty', [None, '', '   '])
 def test_empty_returns_none(empty):

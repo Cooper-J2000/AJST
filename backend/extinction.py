@@ -1,45 +1,26 @@
-"""
-银河系消光改正（光学波段）
-
-数据链路（对每个光变数据点，遵循 catadata/galaxy_extinction.py 的描述）：
-  1. 数据库 flux_density 保存**原始值**：星等（flux_density_unit=mag）直接用，
-     流量密度（mJy/uJy/Jy/cgs）先按 AB 零点转星等: mag = 16.4 - 2.5·log10(f_mJy)
-  2. 若 mag_system == 'Vega':  AB星等 = 观测星等 + vega2ab（滤波器表）
-  3. 查询 CSFD(2023) 尘埃图得 E(B-V)，Av = Rv·E(B-V)（Rv 固定 3.1），
-     用 Pei (1992) 消光曲线计算该波段消光量 A_λ = Av · P92(λ)
-  4. 改正后 AB 星等 = AB星等 - A_λ   （写入 mag_gextcor）
-  5. 改正后 AB 星等转为 mJy:  flux = 3.631 × 10^(6 - mag/2.5)
-     （写入 flux_density_gextcor，供余辉拟合等下游功能统一使用）
-
-误差传播:
-  σ_mag  = (2.5/ln10) · σ_flux / flux        （加减常数不改变星等误差）
-  σ_flux = (ln10/2.5) · flux · σ_mag
-
-依赖（burst_advocate conda 环境已安装）: astropy, dustmaps(CSFD), dust_extinction(P92)
-CSFD 尘埃图首次使用前需 dustmaps.csfd.fetch()（本机已完成）。
-"""
+"Galactic extinction correction (optical bands). Data pipeline (for each light-curve data point, following catadata/galaxy_extinction.py's description): 1. The database's flux_density stores the **raw value**: magnitudes (flux_density_unit=mag) are used directly, while flux densities (mJy/uJy/Jy/cgs) are first converted to magnitudes via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy) 2. If mag_system == 'Vega': AB magnitude = observed magnitude + vega2ab (the filter table) 3. Query the CSFD(2023) dust map for E(B-V), with Av = Rv·E(B-V) (Rv fixed at 3.1), and use the Pei (1992) extinction curve to compute the band's extinction A_λ = Av · P92(λ) 4. Corrected AB magnitude = AB magnitude − A_λ (written into mag_gextcor) 5. Convert the corrected AB magnitude to mJy: flux = 3.631 × 10^(6 - mag/2.5) (written into flux_density_gextcor for downstream features such as afterglow fitting to use uniformly) Error propagation: σ_mag = (2.5/ln10) · σ_flux / flux (adding a constant does not change the magnitude error) σ_flux = (ln10/2.5) · flux · σ_mag Dependencies (installed in the burst_advocate conda environment): astropy, dustmaps(CSFD), dust_extinction(P92). Before first use, the CSFD dust map needs dustmaps.csfd.fetch() (already done on this machine)."
 import math
 
 from sqlalchemy import select, or_
 
-RV = 3.1                # 银河系平均 Rv，固定 3.1
+RV = 3.1                # The Milky Way's mean Rv, fixed at 3.1
 LN10 = math.log(10)
 
-# 流量单位 → mJy 换算因子
+# The flux unit → mJy conversion factor
 FLUX_UNIT_TO_MJY = {
     'mjy': 1.0, 'ujy': 1e-3, 'jy': 1e3,
     'cgs': 1e26, 'erg/cm2/s/hz': 1e26, 'cgs(erg/cm2/s/hz)': 1e26,
 }
 MAG_UNITS = ('mag', 'magnitude')
 
-# ─── 惰性加载的重型依赖 ───
+# Lazily loaded heavy dependencies
 _csfd_query = None
 _p92_model = None
 _import_error = None
 
 
 def _load():
-    """惰性加载 astropy / dustmaps / dust_extinction（仅首次调用时）"""
+    'Lazily load astropy / dustmaps / dust_extinction (only on first call)'
     global _csfd_query, _p92_model, _import_error
     if _csfd_query is not None or _import_error is not None:
         return _import_error is None
@@ -49,14 +30,14 @@ def _load():
         _csfd_query = CSFDQuery()
         _p92_model = P92()
         return True
-    except Exception as e:  # 缺包 / 尘埃图未下载
+    except Exception as e:  # Missing packages / dust map not downloaded
         _import_error = str(e)
         _csfd_query = None
         return False
 
 
 def status():
-    """返回功能可用性与说明（供 API 状态查询）"""
+    'Return feature availability and description (for the API status query)'
     ok = _load()
     return {
         'available': ok,
@@ -66,13 +47,13 @@ def status():
     }
 
 
-# E(B-V) 进程内缓存：CSFD 尘埃图是静态数据，同一坐标（约 11m 精度分桶）
-# 全目录只需查一次；消光批量改正与宿主统计共用
+# The E(B-V) in-process cache: the CSFD dust map is static data, so the same coordinates (bucketed at ~11 arcmin precision)
+# need only one lookup for the whole catalog; shared by batch extinction correction and host statistics
 _ebv_cache = {}
 
 
 def get_ebv(ra, dec):
-    """查询 CSFD 尘埃图，返回 E(B-V)（mag）；结果按坐标缓存"""
+    'Query the CSFD dust map, return E(B-V) (mag); results cached by coordinates'
     key = (round(float(ra), 4), round(float(dec), 4))
     if key not in _ebv_cache:
         from astropy.coordinates import SkyCoord
@@ -83,25 +64,20 @@ def get_ebv(ra, dec):
     return _ebv_cache[key]
 
 
-# ─── 消光系数 k_λ = A_λ/E(B-V) = Rv·P92(λ) ───
-# P92 只在 1/λ ∈ x_range（缺省 [0.001, 1000] µm⁻¹，即 10 Å – 1e7 Å）内有定义；
-# 域外波段（射电/X 射线）尘埃消光可忽略，系数取 0（= 不做改正）。
+# The extinction coefficient k_λ = A_λ/E(B-V) = Rv·P92(λ)
+# P92 is only defined for 1/λ ∈ x_range (default [0.001, 1000] µm⁻¹, i.e. 10 Å – 1e7 Å);
+# for out-of-domain bands (radio/X-ray) dust extinction is negligible and the coefficient is 0 (= no correction applied).
 _coeff_cache = {}
 
 
 def p92_wavelength_range():
-    """P92 有效波长范围（Å，含端点），由模型 x_range（µm⁻¹）换算。"""
+    "P92 valid wavelength range (Å, endpoints included), converted from the model's x_range (µm⁻¹)."
     lo, hi = getattr(_p92_model, 'x_range', (0.001, 1000.0))
     return 1.0e4 / float(hi), 1.0e4 / float(lo)
 
 
 def dust_coeff(wavelength_a):
-    """银河系尘埃消光系数 k = A_λ/E(B-V)（mag）。
-
-    P92 域内 → Rv·P92(λ)；域外（射电/X 射线）→ 0.0（尘埃消光可忽略，
-    即不做改正）；波长缺失/非法 → None（调用方应跳过）。按波长缓存
-    （P92 数值求值约 0.4 ms/次，而全域滤波器只有几十个波长）。
-    """
+    'Galactic dust extinction coefficient k = A_λ/E(B-V) (mag). Inside the P92 domain → Rv·P92(λ); outside it (radio/X-ray) → 0.0 (dust extinction negligible, i.e. no correction applied); missing/invalid wavelength → None (the caller should skip). Cached by wavelength (P92 numerical evaluation costs about 0.4 ms per call, while a full-coverage filter has only a few dozen wavelengths).'
     import astropy.units as u
     try:
         wl = float(wavelength_a)
@@ -113,20 +89,16 @@ def dust_coeff(wavelength_a):
     if key not in _coeff_cache:
         lo, hi = p92_wavelength_range()
         if not (lo <= wl <= hi):
-            _coeff_cache[key] = 0.0        # 域外：尘埃消光可忽略，不做改正
+            _coeff_cache[key] = 0.0        # Out of domain: dust extinction negligible, no correction
         else:
             if _p92_model is None and not _load():
-                return None                # 依赖不可用：不缓存，待可算时再试
+                return None                # Dependencies unavailable: do not cache, retry when computable
             _coeff_cache[key] = float(RV * _p92_model(wl * u.Angstrom))
     return _coeff_cache[key]
 
 
 def compute_alambda(ebv, wavelength_a=None, coeff=None):
-    """消光量 A_λ = k·E(B-V)。
-
-    k 优先取持久化的 filters.gext_coeff（免 P92 求值），否则由波长现算
-    （dust_coeff）；两者都得 None 时返回 None（该点无法改正）。
-    """
+    'Extinction amount A_λ = k·E(B-V). k prefers the persisted filters.gext_coeff (avoiding P92 evaluation), otherwise computed on the fly from the wavelength (dust_coeff); when both yield None, return None (this point cannot be corrected).'
     if coeff is None:
         coeff = dust_coeff(wavelength_a)
     if coeff is None:
@@ -134,16 +106,16 @@ def compute_alambda(ebv, wavelength_a=None, coeff=None):
     return float(coeff) * float(ebv)
 
 
-# ─── 滤波器元数据进程内缓存 ───
-# correct_host_phot 等热路径过去每次都 sess.query(FilterDef).all()，要解码
-# 129 行的 transmission JSONB（实测 76 ms/次，宿主统计里重复 299 次 ≈ 31.8 s）；
-# 这里只取所需 4 列并做进程内缓存（带 TTL，兜底 CLI/脚本改库的情况）。
+# The filter metadata's in-process cache
+# correct_host_phot and other hot paths used to call sess.query(FilterDef).all() every time, decoding
+# 129 rows of transmission JSONB (measured 76 ms per call, repeated 299 times in host statistics ≈ 31.8 s);
+# this takes only the needed 4 columns with an in-process cache (with TTL, as a fallback for CLI/scripts changing the database).
 _filter_meta_cache = None       # (timestamp, {band: {...}})
-_FILTER_META_TTL = 60.0         # 秒
+_FILTER_META_TTL = 60.0         # seconds
 
 
 def filter_meta(sess, refresh=False):
-    """{band: {'wavelength','vega2ab','gext_coeff'}}（只取所需列，进程内缓存）。"""
+    "{band: {'wavelength','vega2ab','gext_coeff'}} (only the needed columns; in-process cache)."
     global _filter_meta_cache
     import time as _time
     now = _time.time()
@@ -161,17 +133,13 @@ def filter_meta(sess, refresh=False):
 
 
 def invalidate_filter_meta():
-    """滤波器定义（波长/Vega2AB/系数）变更后调用，使进程内缓存失效。"""
+    'Call after filter definitions (wavelength/Vega2AB/coefficients) change, to invalidate the in-process cache.'
     global _filter_meta_cache
     _filter_meta_cache = None
 
 
 def refresh_ebv(row):
-    """坐标建立/变更后刷新 row.gext_ebv（E(B-V) 缓存）。
-
-    无坐标 → 置 None；尘埃图依赖不可用 → 保留旧值（不写坏数据）。
-    只赋值、不 commit，由调用方负责。
-    """
+    'Refresh row.gext_ebv (E(B-V) cache) after coordinates are created/changed. No coordinates → set None; dust-map dependencies unavailable → keep the old value (never write bad data). Only assigns, does not commit; the caller is responsible.'
     ra = getattr(row, 'ra', None)
     dec = getattr(row, 'dec', None)
     if ra is None or dec is None:
@@ -183,17 +151,13 @@ def refresh_ebv(row):
     return row.gext_ebv
 
 
-# 光学/紫外/红外波长窗口（Å）：排除 P92 曲线不覆盖的射电与 X 射线波段
+# The optical/UV/IR wavelength window (Å): excludes radio and X-ray bands not covered by the P92 curve
 OPTICAL_WL_MIN_A = 1000.0
 OPTICAL_WL_MAX_A = 1.0e7
 
 
 def _optical_alambda(wavelength, ebv, coeff=None):
-    """
-    统一光学窗口判定 + A_λ 计算：
-    波长缺失/非法/超出光学窗口(1000 Å–1e7 Å) → 返回 None，否则返回 A_λ
-    （优先用持久化的 filters.gext_coeff，免 P92 求值）。
-    """
+    'Unified optical-window check + A_λ computation: missing/invalid wavelength or outside the optical window (1000 Å–1e7 Å) → return None; otherwise return A_λ (preferring the persisted filters.gext_coeff, avoiding P92 evaluation).'
     try:
         wl = float(wavelength)
     except (TypeError, ValueError):
@@ -206,15 +170,10 @@ def _optical_alambda(wavelength, ebv, coeff=None):
         return None
 
 
-# ─── 单点改正 ───
+# Single-point correction
 
 def obs_mag(lc):
-    """
-    由原始数据得到观测星等及误差。
-      星等数据（mag/magnitude）→ 直接使用原值（原星等系统由 mag_system 记录）
-      流量数据（mJy/uJy/Jy/cgs）→ 按 AB 零点换算: mag = 16.4 - 2.5·log10(f_mJy)
-    返回 (mag, mag_err)；无法处理（未知单位 / 流量非正）返回 None。
-    """
+    'Derive observed magnitude and error from the raw data. Magnitude data (mag/magnitude) → use the original value directly (the original magnitude system is recorded in mag_system). Flux data (mJy/uJy/Jy/cgs) → convert via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy). Returns (mag, mag_err); returns None when unprocessable (unknown unit / non-positive flux).'
     if lc.flux_density is None:
         return None
     unit = (lc.flux_density_unit or '').lower().strip()
@@ -235,23 +194,16 @@ def obs_mag(lc):
 
 
 def correct_point(lc, alambda, vega2ab=0.0):
-    """
-    对单个 Lightcurve 行执行改正并写回派生列（不 commit）。
-    返回 True；数据不足/单位不支持返回 False。
-
-    只写派生列（gext_Alambda / mag_gextcor* / flux_density_gextcor*），
-    不碰 gext_corr——该列只标记录入权威数值是否已改正（维护者 2026-11-06
-    裁定）：n 行的引擎改正产物由派生列有无体现，flag 恒为 n。
-    """
+    "Correct a single Lightcurve row and write back the derived columns (no commit). Returns True; returns False when data are insufficient/units unsupported. Writes only the derived columns (gext_Alambda / mag_gextcor* / flux_density_gextcor*), never touches gext_corr — that column only marks whether the ingested authoritative value is already corrected (maintainer ruling 2026-11-06): for n rows the engine's correction products are reflected by the presence of derived columns, and the flag stays n."
     om = obs_mag(lc)
     if om is None:
         return False
     mag_obs, mag_err = om
     # Vega → AB
     mag_ab = mag_obs + (vega2ab or 0.0) if (lc.mag_system or '').strip().lower() == 'vega' else mag_obs
-    # 减去消光量
+    # Subtract the extinction amount
     mag_corr = mag_ab - alambda
-    # 转为 mJy（改正后的统一流量列）
+    # Convert to mJy (the unified post-correction flux column)
     flux_corr = 3.631 * 10 ** (6 - mag_corr / 2.5)
     flux_corr_err = (LN10 / 2.5) * flux_corr * mag_err if mag_err is not None else None
 
@@ -265,7 +217,7 @@ def correct_point(lc, alambda, vega2ab=0.0):
 
 
 def clear_point(lc):
-    """清除单点的改正产物（不 commit）；gext_corr 保持原值不动。"""
+    "Clear a single point's correction products (no commit); gext_corr is left untouched."
     lc.gext_Alambda = None
     lc.mag_gextcor = None
     lc.mag_gextcor_err = None
@@ -274,24 +226,16 @@ def clear_point(lc):
     lc.flux_density_gextcor_unit = None
 
 
-# ─── 批量执行 ───
+# Batch execution
 
 def run(sess, transient_id=None, lightcurve_id=None):
-    """
-    执行银河系消光改正（用户显式触发的首算/重算入口）。
-      transient_id=None 且 lightcurve_id=None → 全部源
-      transient_id 指定 → 该源全部数据点
-      lightcurve_id 指定 → 单个数据点
-    只处理 gext_corr 非真的行（录入权威值未改正）；已有改正产物的 n 行会
-    重新计算并覆盖（维护者裁定），gext_corr 保持 n；gext_corr=y 的行
-    （权威值已改正）一律跳过。返回统计信息 dict（调用方负责 commit）。
-    """
+    'Run Galactic extinction correction (the first-pass/recompute entry point triggered explicitly by the user). transient_id=None and lightcurve_id=None → all sources; transient_id given → all data points of that source; lightcurve_id given → a single data point. Only rows with gext_corr not true are processed (ingested authoritative value not corrected); n rows that already have correction products are recomputed and overwritten (maintainer ruling) with gext_corr kept n; rows with gext_corr=y (authoritative value already corrected) are always skipped. Returns a statistics dict (the caller commits).'
     from models import Transient, Lightcurve
 
     if not _load():
-        return {'ok': False, 'error': f'消光计算依赖不可用: {_import_error}'}
+        return {'ok': False, 'error': f"Extinction computation dependencies unavailable: {_import_error}"}
 
-    # 滤波器元数据（进程内缓存，只取 id/wavelength/vega2ab/gext_coeff）
+    # Filter metadata (in-process cache, taking only id/wavelength/vega2ab/gext_coeff)
     filters = filter_meta(sess)
 
     q = sess.query(Lightcurve)
@@ -314,7 +258,7 @@ def run(sess, transient_id=None, lightcurve_id=None):
     ebv_cache = {}   # transient_id → E(B-V)
     alam_cache = {}  # (transient_id, band) → A_λ
 
-    # 一次性预取涉及源的坐标与缓存 E(B-V)（只取所需列，避免逐行 query）
+    # Prefetch the involved sources' coordinates and cached E(B-V) in one shot (only the needed columns, avoiding per-row queries)
     t_map = {r.id: r for r in sess.execute(
         select(Transient.id, Transient.ra, Transient.dec, Transient.gext_ebv)
         .where(Transient.id.in_({lc.transient_id for lc in rows}))).all()}
@@ -325,7 +269,7 @@ def run(sess, transient_id=None, lightcurve_id=None):
             stats['skipped_no_coords'] += 1
             continue
         if lc.gext_corr:
-            # 录入权威值已改正（原文/来源已改正）的行：本库永不计算消光改正
+            # Rows whose ingested authoritative value is already corrected (the original/source was corrected): this catalog never computes corrections for them
             stats['skipped_already_corrected'] += 1
             continue
         meta = filters.get(lc.band)
@@ -358,26 +302,10 @@ def run(sess, transient_id=None, lightcurve_id=None):
     return stats
 
 
-# ─── 宿主星系测光改正（只算不写） ───
+# Host-galaxy photometry correction (computes without writing)
 
 def correct_host_phot(sess, ra, dec, phot_rows, ebv=None):
-    """
-    宿主星系测光行的银河系消光改正计算（只算不写）。
-
-    phot_rows: host_galaxies.photometry 的 JSONB 行 [{band, mag, gext_corr, ...}]。
-    改正方向与光变点一致：改正后星等 = mag − A_λ（更亮；A_λ 是星等加性量，
-    与 Vega→AB / ST→流量的换算可交换，故直接在原星等系统上减）。
-    ebv: 调用方预先取到的 E(B-V)（如行上的 gext_ebv 缓存）；None 时按 (ra, dec)
-         查 CSFD 尘图。A_λ 用持久化的 filters.gext_coeff（射电等域外波段为 0），
-         因此 ebv + 系数齐备时本函数不再需要尘图/P92 依赖。
-    返回 {'ok', 'error', 'ebv', 'rows'}；rows 与输入等长对齐，每项：
-      applied   — True 表示该行标记为未改正（gext_corr 非真）且已成功计算
-      A_lambda  — 该行波段的银消量（mag，射电等域外波段为 0）
-      mag_corr  — 改正后星等（float(mag) − A_λ）
-      reason    — 未改正的原因（already_corrected / bad_mag / band_no_wavelength /
-                  not_optical（波长超出光学窗口或 P92 计算失败）/ not_dict）
-    无坐标或依赖不可用（尘埃图缺失等）时整体 ok=False，调用方应回退原始值并注明。
-    """
+    "Galactic extinction correction computation for host-galaxy photometry rows (computes without writing). phot_rows: the JSONB rows of host_galaxies.photometry [{band, mag, gext_corr, ...}]. The correction direction matches the light-curve points: corrected magnitude = mag − A_λ (brighter; A_λ is additive in magnitudes and commutes with the Vega→AB / ST→flux conversions, so it is subtracted directly in the original magnitude system). ebv: the caller's pre-fetched E(B-V) (e.g. the row's gext_ebv cache); when None, queried from the CSFD dust map by (ra, dec). A_λ uses the persisted filters.gext_coeff (0 for out-of-domain bands such as radio), so with ebv + coefficients in hand this function no longer needs the dust-map/P92 dependencies. Returns {'ok', 'error', 'ebv', 'rows'}; rows is aligned with the input at equal length, each item: applied — True means the row was marked uncorrected (gext_corr not true) and the correction computed successfully. A_lambda — the band's Galactic extinction amount (mag; 0 for out-of-domain bands such as radio). mag_corr — the corrected magnitude (float(mag) − A_λ). reason — why it was not corrected (already_corrected / bad_mag / band_no_wavelength / not_optical (the wavelength falls outside the optical window or the P92 evaluation failed) / not_dict). With no coordinates or dependencies unavailable (the dust map missing etc.), ok=False overall, and the caller should fall back to the raw values with a note."
     def _fail(msg):
         return {'ok': False, 'error': msg, 'ebv': None,
                 'rows': [{'applied': False, 'A_lambda': None, 'mag_corr': None,
@@ -386,9 +314,9 @@ def correct_host_phot(sess, ra, dec, phot_rows, ebv=None):
     filters = filter_meta(sess)
     if ebv is None:
         if ra is None or dec is None:
-            return _fail('缺少宿主/源坐标，无法查询尘埃图')
+            return _fail('Missing host/source coordinates; cannot query the dust map')
         if not _load():
-            return _fail(f'消光计算依赖不可用: {_import_error}')
+            return _fail(f"Extinction computation dependencies unavailable: {_import_error}")
         ebv = get_ebv(ra, dec)
 
     alam_cache = {}   # band → A_λ
@@ -400,7 +328,7 @@ def correct_host_phot(sess, ra, dec, phot_rows, ebv=None):
             item['reason'] = 'not_dict'
             continue
         if p.get('gext_corr', False):
-            item['reason'] = 'already_corrected'   # 已改正数据原样使用
+            item['reason'] = 'already_corrected'   # Already-corrected data used as-is
             continue
         band = p.get('band')
         try:
@@ -428,16 +356,10 @@ def correct_host_phot(sess, ra, dec, phot_rows, ebv=None):
     return {'ok': True, 'error': None, 'ebv': ebv, 'rows': rows}
 
 
-# ─── 数据变动时的自动重算（供其他路由调用） ───
+# Automatic recompute on data changes (for other routes to call)
 
 def recompute_point(sess, lc):
-    """
-    单个数据点变动后调用：仅当该行「gext_corr 非真（录入权威值未改正）且
-    已有改正产物（之前算过）」时重算；条件不再满足（无坐标/波段不支持/
-    流量无效）则清掉改正产物（clear_point，flag 不动）。gext_corr=y 的行
-    （权威值已改正）与本库从未算过的 n 行都不触碰——首算只由用户显式点击
-    /api/extinction/run 触发。调用方负责 commit。
-    """
+    'Called after a single data point changes: recompute only when the row is "gext_corr not true (ingested authoritative value not corrected) and already has correction products (computed before)"; if the conditions no longer hold (no coordinates/unsupported band/invalid flux), clear the correction products (clear_point, flag untouched). Rows with gext_corr=y (authoritative value already corrected) and n rows this catalog has never computed are both left untouched — the first pass is only triggered by the user explicitly clicking /api/extinction/run. The caller commits.'
     if lc.gext_corr or (lc.flux_density_gextcor is None
                         and lc.mag_gextcor is None):
         return
@@ -449,7 +371,7 @@ def recompute_point(sess, lc):
         clear_point(lc)
         return
     if not _load():
-        return  # 依赖不可用时保留旧值，不破坏数据
+        return  # Old values kept when dependencies are unavailable, never corrupting data
     ebv = t.gext_ebv if t.gext_ebv is not None else get_ebv(t.ra, t.dec)
     alambda = _optical_alambda(filt.wavelength if filt is not None else None, ebv,
                                coeff=(filt.gext_coeff if filt is not None else None))
@@ -460,7 +382,7 @@ def recompute_point(sess, lc):
 
 
 def recompute_transient(sess, transient_id):
-    """源坐标变动后：重算该源「n 且已有改正产物」的数据点；坐标被清除则清掉产物。"""
+    'After a source\'s coordinates change: recompute that source\'s data points that are "n and already have correction products"; if the coordinates were cleared, clear the products.'
     from models import Transient, Lightcurve
     rows = sess.query(Lightcurve).filter(
         Lightcurve.transient_id == transient_id,
@@ -495,7 +417,7 @@ def recompute_transient(sess, transient_id):
 
 
 def recompute_band(sess, band):
-    """滤波器定义（波长/Vega2AB）变动后：重算该波段「n 且已有改正产物」的数据点。"""
+    'After filter definitions (wavelength/Vega2AB) change: recompute that band\'s data points that are "n and already have correction products".'
     from models import Transient, Lightcurve
     rows = sess.query(Lightcurve).filter(
         Lightcurve.band == band,
@@ -505,7 +427,7 @@ def recompute_band(sess, band):
     ).all()
     if not rows:
         return
-    # 滤波器元数据强制刷新（本函数由滤波器变更触发，且变更尚未 commit）
+    # Force-refresh the filter metadata (triggered by filter changes, before the change is committed)
     meta = filter_meta(sess, refresh=True).get(band)
     if meta is None or not meta['wavelength'] or meta['wavelength'] <= 0:
         for lc in rows:
@@ -514,7 +436,7 @@ def recompute_band(sess, band):
     if not _load():
         return
     ebv_cache = {}
-    # 一次性预取涉及源的坐标与缓存 E(B-V)（只取所需列，避免逐行 query）
+    # Prefetch the involved sources' coordinates and cached E(B-V) in one shot (only the needed columns, avoiding per-row queries)
     t_map = {r.id: r for r in sess.execute(
         select(Transient.id, Transient.ra, Transient.dec, Transient.gext_ebv)
         .where(Transient.id.in_({lc.transient_id for lc in rows}))).all()}
@@ -537,31 +459,14 @@ def recompute_band(sess, band):
         correct_point(lc, alambda, meta['vega2ab'])
 
 
-# ─── 光谱银河系消光改正（二级产物） ───
+# Spectrum Galactic extinction correction (a secondary product)
 
 class SpectrumGextError(ValueError):
-    """光谱银消改正的业务错误（已改正谱 / 无坐标 / 依赖不可用 / 数据不可用）"""
+    'Business errors of spectrum Galactic extinction correction (already-corrected spectrum / no coordinates / dependencies unavailable / data unavailable)'
 
 
 def correct_spectrum(sess, spectrum_row):
-    """
-    对一条原始光谱生成银河系消光改正谱（依附父谱的二级产物，幂等可重算覆盖）。
-
-    改正口径与测光点一致：CSFD 尘埃图 E(B-V) + Pei(1992) 曲线 + Rv=3.1；
-    波长先统一转成真空波长（wavelength_type 为 'air'/NULL 时按空气波长
-    处理做转换，'vacuum' 不转；wavconvert），再在观测者系真空波长上逐点
-    改正 f_corr = f_obs × 10^(+0.4·A_λ)
-    （对 f_λ/f_ν/归一化流量同为乘性因子；波长列保持父谱原始值不变，
-    误差列同乘）。
-
-    子文件 <父文件名>_gextcor.json 复制父文件结构，仅替换 data 并补
-    gext_corr/parent_filename/gext_ebv/gext_rv/gext_at 字段；
-    DB 子行 parent_id 指向父行，幂等覆盖。
-
-    spectrum_row: 父（原始）Spectrum ORM 行；调用方负责 commit。
-    返回 {'child_row', 'warnings', 'ebv'}。
-    业务错误抛 SpectrumGextError，文件缺失抛 FileNotFoundError。
-    """
+    "Generate a Galactic-extinction-corrected spectrum for one original spectrum (a secondary product attached to the parent spectrum, idempotent and recomputable/overwritable). The correction convention matches the photometric points: CSFD dust map E(B-V) + the Pei(1992) curve + Rv=3.1; wavelengths are first unified to vacuum (converted when wavelength_type is 'air'/NULL, treated as air; 'vacuum' not converted; wavconvert), then corrected point by point on observer-frame vacuum wavelengths: f_corr = f_obs × 10^(+0.4·A_λ) (a multiplicative factor for f_λ/f_ν/normalized flux alike; the wavelength column keeps the parent's original values unchanged, with the error column multiplied by the same factor). The child file <parent filename>_gextcor.json copies the parent's structure, replacing only data and adding the gext_corr/parent_filename/gext_ebv/gext_rv/gext_at fields; the DB child row's parent_id points at the parent row, idempotently overwriting. spectrum_row: the parent (original) Spectrum ORM row; the caller commits. Returns {'child_row', 'warnings', 'ebv'}. Business errors raise SpectrumGextError; a missing file raises FileNotFoundError."
     import json, os
     from datetime import datetime, timezone
     import astropy.units as u
@@ -569,27 +474,27 @@ def correct_spectrum(sess, spectrum_row):
     import wavconvert
 
     if spectrum_row.parent_id is not None:
-        raise SpectrumGextError('该光谱已是银河系消光改正谱，不能对其再次改正（请对其原始谱执行改正）')
+        raise SpectrumGextError('This spectrum is already a Galactic-extinction-corrected spectrum and cannot be corrected again (please run the correction on its original spectrum)')
     if not _load():
-        raise SpectrumGextError(f'消光计算依赖不可用: {_import_error}')
+        raise SpectrumGextError(f"Extinction computation dependencies unavailable: {_import_error}")
 
     t = sess.query(Transient).filter(Transient.id == spectrum_row.transient_id).first()
     if t is None or t.ra is None or t.dec is None:
-        raise SpectrumGextError('该暂现源缺少坐标（RA/Dec），无法查询尘埃图')
+        raise SpectrumGextError('This transient is missing coordinates (RA/Dec); cannot query the dust map')
     ebv = get_ebv(t.ra, t.dec)
 
     project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     parent_abs = os.path.normpath(os.path.join(project_root, spectrum_row.file_path))
     if not os.path.exists(parent_abs):
-        raise FileNotFoundError(f'光谱文件缺失: {spectrum_row.file_path}')
+        raise FileNotFoundError(f"Spectrum file missing: {spectrum_row.file_path}")
     with open(parent_abs) as f:
         payload = json.load(f)
     obj_name, obj = next(iter(payload.items()))
     sp = obj.get('spectra', obj) if isinstance(obj, dict) else None
     if not isinstance(sp, dict) or 'data' not in sp:
-        raise SpectrumGextError('光谱文件缺少 spectra.data 字段')
+        raise SpectrumGextError('The spectrum file is missing the spectra.data field')
 
-    # 存量文件数值可能是字符串，统一 float 化
+    # Legacy file values may be strings; floatify uniformly
     points = []
     for d in sp['data']:
         try:
@@ -600,20 +505,19 @@ def correct_spectrum(sess, spectrum_row):
         except (TypeError, ValueError, IndexError):
             continue
     if not points:
-        raise SpectrumGextError('光谱无可用数据点')
+        raise SpectrumGextError('The spectrum has no usable data points')
 
     wavs = [p[0] for p in points]
-    # 先转真空波长再进 P92：'air'/未标注(NULL) 按空气波长处理做转换，
-    # 'vacuum' 原样；子谱波长列仍存父谱原始值（读路径再按同口径转）
+    # Convert to vacuum wavelength before entering P92: 'air'/unlabeled(NULL) are treated as air wavelengths and converted;
+    # 'vacuum' as-is; sub-spectrum wavelength columns still store the parent's original values (the read path converts under the same convention)
     wavs_vac, _ = wavconvert.to_vacuum_wavelengths(
         wavs, spectrum_row.wavelength_type, sp.get('u_wavelengths'))
-    # P92().extinguish(x, Av) 返回剩余流量比例 10^(-0.4·A_λ)
+    # P92().extinguish(x, Av) returns the surviving flux fraction 10^(-0.4·A_λ)
     try:
         factors = _p92_model.extinguish(u.Quantity(wavs_vac, u.Angstrom), Av=RV * ebv)
     except ValueError:
         raise SpectrumGextError(
-            f'光谱波长范围（{min(wavs):.4g}–{max(wavs):.4g} Å）超出 P92 消光曲线有效范围'
-            '（10 Å–1 mm），无法执行银河系消光改正')
+            f"The spectrum wavelength range ({min(wavs):.4g}–{max(wavs):.4g} Å) is outside the valid range of the P92 extinction law (10 Å–1 mm); Galactic extinction correction cannot be performed")
     corrected = []
     for p, fac in zip(points, factors):
         row = [p[0], p[1] / fac]
@@ -624,14 +528,14 @@ def correct_spectrum(sess, spectrum_row):
     warnings = []
     uf = (sp.get('u_fluxes') or '').lower()
     if 'normalized' in uf or 'uncalibrated' in uf:
-        warnings.append('该光谱流量为归一化/未校准，改正仅改变谱形，不代表绝对流量定标')
+        warnings.append('The flux of this spectrum is normalized/uncalibrated; the correction only changes the spectral shape and does not represent absolute flux calibration')
 
     parent_fn = spectrum_row.filename
     child_fn = parent_fn + '_gextcor'
     child_rel = spectrum_row.file_path.rsplit('/', 1)[0] + '/' + child_fn + '.json'
     child_abs = os.path.join(os.path.dirname(parent_abs), child_fn + '.json')
 
-    child_payload = json.loads(json.dumps(payload))   # 深拷贝父文件结构
+    child_payload = json.loads(json.dumps(payload))   # Deep-copy the parent file structure
     cobj = child_payload[obj_name]
     csp = cobj.get('spectra', cobj) if isinstance(cobj, dict) else cobj
     csp['data'] = corrected
@@ -652,7 +556,7 @@ def correct_spectrum(sess, spectrum_row):
         child = Spectrum(transient_id=spectrum_row.transient_id,
                          parent_id=spectrum_row.id, file_type='json')
         sess.add(child)
-    # 元数据跟随父行（幂等覆盖时一并刷新）
+    # Metadata follows the parent row (refreshed on idempotent overwrite too)
     child.filename = child_fn
     child.wavelength_min = min(wavs)
     child.wavelength_max = max(wavs)
@@ -660,7 +564,7 @@ def correct_spectrum(sess, spectrum_row):
     child.observation_date = spectrum_row.observation_date
     child.file_path = child_rel
     child.spec_type = spectrum_row.spec_type
-    # 子谱波长列与父谱同一份原始值，继承父谱波长类型（转换口径一致）
+    # The sub-spectrum's wavelength column shares the parent's original values and inherits the parent's wavelength type (conversion conventions consistent)
     child.wavelength_type = spectrum_row.wavelength_type
     child.extra_data = extra
 

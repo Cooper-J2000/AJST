@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # ============================================================================
-#  AJST 预检 / preflight
+# AJST preflight
 #
-#  目的：任何 agent（Hermes / kimi-code / OpenCode / dsh）对 AJST 动手之前，
-#        把"已经踩过的坑"和"不可逆事故"拦在门口。只读、无副作用、不联网
-#        （除本机服务健康检查）。
+# Purpose: before any agent (Hermes / kimi-code / OpenCode / dsh) touches AJST,
+# intercept "already-hit pitfalls" and "irreversible accidents" at the door. Read-only, no side effects, no network
+# (except the local service health check).
 #
-#  每条检查都对应一次真实事故或硬约定（依据见 AGENTS.md 与 git log）：
-#    1. PGOPTIONS 残留 search_path → 命令静默写进 review 副本而不是生产库（实测踩过）
-#    2. .gitignore 本身不进 git → 换机器/新 worktree 必然缺失，
-#       之后 git add -A 会把未发布源数据、备份、GCN 存档全部提交（不可逆）
-#    3. conda 26.3.2 插件故障 → 必须直接用 <env>/bin/python，不能依赖 conda run
-#    4. 服务只允许绑 127.0.0.1（硬约定，不要改回 0.0.0.0）
-#    5. 无任何定时备份 → 备份新鲜度只能靠人盯
-#    6. 部署顺序：先重启服务跑 init_db 迁移，再跑 etl/backfill（反了报 UndefinedColumn）
+# Each check corresponds to a real incident or hard convention (rationale in AGENTS.md and git log):
+# 1. PGOPTIONS leaving a search_path behind → commands silently write into the review copy instead of production (actually hit)
+# 2. .gitignore itself is not in git → inevitably missing on a new machine/new worktree,
+# after which git add -A would commit all unpublished source data, backups, and GCN archives (irreversible)
+# 3. conda 26.3.2's plugin failure → always use <env>/bin/python directly, never rely on conda run
+# 4. The service may only bind 127.0.0.1 (a hard convention; do not change it back to 0.0.0.0)
+# 5. No scheduled backups at all → backup freshness depends on someone watching
+# 6. Deployment order: restart the service to run init_db's migration first, then run etl/backfill (reversed, it reports UndefinedColumn)
 #
-#  用法：
-#      scripts/preflight.sh                    # 在仓库里跑
+# Usage:
+# scripts/preflight.sh # run in the repository
 #      scripts/preflight.sh --repo /path/to/AJST_Transient_lc_Cata
-#      scripts/preflight.sh --quiet            # 只打印 WARN/FAIL 与总结
+# scripts/preflight.sh --quiet # print only WARN/FAIL and the summary
 #
-#  退出码：0 = 无 FAIL（WARN 自行判断）；1 = 有 FAIL，先别开工；2 = 用法错误
+# Exit codes: 0 = no FAIL (judge WARNs yourself); 1 = FAILs exist, do not start work yet; 2 = usage error
 # ============================================================================
 set -uo pipefail
 
@@ -32,20 +32,20 @@ while [[ $# -gt 0 ]]; do
     --repo=*)  REPO="${1#*=}"; shift ;;
     --quiet|-q) QUIET=1; shift ;;
     --help|-h) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "未知参数: $1（--help 看用法）" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1 (see --help for usage)" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "$REPO" ]]; then
   REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 fi
-REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || { echo "仓库路径不存在" >&2; exit 2; }
+REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || { echo "Repository path does not exist" >&2; exit 2; }
 
 PORT="${PORT:-27101}"
 DBNAME="${AJST_DB:-ajst_catalog}"
 DATA_DIR="${AJST_DATA_DIR:-$REPO/catadata}"
 
-# ---------- 输出 ----------
+# Output
 if [[ -t 1 ]]; then C_R=$'\033[31m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_B=$'\033[1m'; C_0=$'\033[0m'
 else C_R=""; C_G=""; C_Y=""; C_B=""; C_0=""; fi
 
@@ -59,65 +59,65 @@ fail() { FAILS=$((FAILS+1)); printf '  %s✗%s %s%-26s %s\n' "$C_R" "$C_0" "$(pf
 note()  { printf '      %s→ %s%s\n' "$C_Y" "$1" "$C_0"; }
 pnote() { [[ $QUIET -eq 1 ]] || note "$1"; }
 
-printf '%sAJST 预检%s  %s\n' "$C_B" "$C_0" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
-printf '  仓库 %s\n' "$REPO"
+printf '%sAJST preflight%s %s\n' "$C_B" "$C_0" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+printf 'Repository %s\n' "$REPO"
 
 # ============================================================================
-section "1. 环境变量污染（写错库的头号原因）"
+section "1. Environment variable pollution (the top cause of writing to the wrong database)"
 # ============================================================================
 if [[ -n "${PGOPTIONS:-}" ]]; then
-  fail "PGOPTIONS" "非空: $PGOPTIONS"
-  note "唯一已知用途是 -c search_path=review,public 的临时测试；残留会让后续命令"
-  note "静默写进副本而不是生产库（实测踩过）。修复：unset PGOPTIONS"
+  fail "PGOPTIONS" "non-empty: $PGOPTIONS"
+  note "The only known use is the temporary test with -c search_path=review,public; leftovers make later commands"
+  note "silently write into the copy instead of production (actually hit). Fix: unset PGOPTIONS"
 else
-  pass "PGOPTIONS" "未设置"
+  pass "PGOPTIONS" "not set"
 fi
 
 if [[ -n "${DATABASE_URL:-}" ]] && [[ "$DATABASE_URL" != *"$DBNAME"* ]]; then
-  fail "DATABASE_URL" "指向非 $DBNAME: ${DATABASE_URL%%\?*}"
-  note "etl.py / 服务会连到别的库。确认后 unset DATABASE_URL（或用 .env 里的值）"
+  fail "DATABASE_URL" "points to a non-$DBNAME database: ${DATABASE_URL%%\?*}"
+  note "etl.py / the service would connect to another database. After confirming, unset DATABASE_URL (or use the .env value)"
 else
   pass "DATABASE_URL" "${DATABASE_URL:+指向 $DBNAME}${DATABASE_URL:-未设置（走默认）}"
 fi
 
 if [[ -n "${AJST_DATA_DIR:-}" ]] && [[ "$(cd "$AJST_DATA_DIR" 2>/dev/null && pwd -P)" != "$(cd "$DATA_DIR" 2>/dev/null && pwd -P)" ]]; then
-  warn "AJST_DATA_DIR" "=$AJST_DATA_DIR（与仓库内 catadata 不一致）"
-  note "确认这是你想要的数据目录，否则 etl.py --dump 会写到别处"
+  warn "AJST_DATA_DIR" "=$AJST_DATA_DIR (inconsistent with the in-repository catadata)"
+  note "Confirm this is the data directory you want, otherwise etl.py --dump would write elsewhere"
 else
-  pass "AJST_DATA_DIR" "未覆盖（用仓库内 catadata/）"
+  pass "AJST_DATA_DIR" "not overridden (using the in-repository catadata/)"
 fi
 
 # ============================================================================
-section "2. .gitignore 护栏（不可逆事故）"
+section "2. .gitignore guardrails (irreversible accidents)"
 # ============================================================================
 ROOT_GI="$REPO/.gitignore"
 DATA_GI="$DATA_DIR/.gitignore"
 if [[ ! -f "$ROOT_GI" ]]; then
-  fail "仓库 .gitignore" "不存在！"
-  note "它本身不进 git，所以 clone / 新 worktree 里必然没有。"
-  note "后果：git add -A 会把未发布源数据、backups、GCN 存档全部提交到公开仓库。"
-  note "修复：按 AGENTS.md §6 重建（内容可直接抄那一节）"
+  fail "Repository .gitignore" "does not exist!"
+  note "It is itself not in git, so clones / new worktrees inevitably lack it."
+  note "Consequence: git add -A would commit all unpublished source data, backups, and GCN archives to the public repository."
+  note "Fix: rebuild per AGENTS.md §6 (the content can be copied from that section)"
 else
   miss=()
   for p in 'catadata/' 'backend/fitting_store/' '*.log' 'AGENTS.local.md' '技术文档.md' 'docs/ops-history/' '.gitignore'; do
     grep -qxF -- "$p" "$ROOT_GI" || miss+=("$p")
   done
   if [[ ${#miss[@]} -gt 0 ]]; then
-    fail "仓库 .gitignore 缺项" "${miss[*]}"
+    fail "Repository .gitignore missing entries" "${miss[*]}"
   else
-    pass "仓库 .gitignore" "$(wc -l < "$ROOT_GI") 行，必需项齐全"
+    pass "Repository .gitignore" "$(wc -l < "$ROOT_GI") lines, required entries complete"
   fi
 fi
 
-# 具体源名不写在脚本里（公开仓库不出现源信息）：一律从本机名单文件读取。
-# 名单格式 = catadata/.gitignore 里的原样模式，逐行一条。
+# Specific source names are never written in the script (no source information appears in a public repository): always read from the local list file.
+# The list format = the verbatim patterns in catadata/.gitignore, one per line.
 SENS_LIST="$DATA_DIR/.sensitive_sources"
 if [[ ! -f "$DATA_GI" ]]; then
-  fail "catadata/.gitignore" "不存在！"
-  note "后果：未发布源数据、backups、gcn/archive 会被提交（其中未发布源不可再生）"
+  fail "catadata/.gitignore" "does not exist!"
+  note "Consequence: unpublished source data, backups, and gcn/archive would be committed (the unpublished sources are unreproducible)"
 elif [[ ! -f "$SENS_LIST" ]]; then
-  warn "未发布源名单" "缺失：$SENS_LIST"
-  note "该名单是本机文件，逐行列出"绝不允许进公开仓库"的排除模式（见 AGENTS.local.md）"
+  warn "The unpublished-source list" "missing: $SENS_LIST"
+  note "That list is a local file listing line by line the exclusion patterns that must never enter the public repository (see AGENTS.local.md)"
 else
   miss=()
   for p in 'gcn/archive/' 'backups/' '.gitignore'; do
@@ -129,13 +129,13 @@ else
   done < "$SENS_LIST"
   NPAT="$(grep -cvE '^$|^#' "$SENS_LIST" || true)"
   if [[ ${#miss[@]} -gt 0 ]]; then
-    fail "catadata/.gitignore 缺项" "${miss[*]}"
+    fail "catadata/.gitignore missing entries" "${miss[*]}"
   else
-    pass "catadata/.gitignore" "必需项 + 本机名单 $NPAT 条模式齐全"
+    pass "catadata/.gitignore" "required entries + the local list's $NPAT patterns complete"
   fi
 fi
 
-# 名单派生根式（只取 basename 作为 glob，供第 4 组比对暂存区 basename；脚本内无源名）
+# List-derived globs (taking only basenames as globs, for group 4's comparison of staged basenames; no source names in the script)
 SENS_GLOBS=()
 if [[ -f "$SENS_LIST" ]]; then
   while IFS= read -r pat; do
@@ -144,67 +144,67 @@ if [[ -f "$SENS_LIST" ]]; then
   done < "$SENS_LIST"
 fi
 
-# 行为验证：光有文件不算数，要看 git 是否真的忽略（-q 静默，非 0 = 未忽略）
+# Behavioral verification: having the files is not enough; check that git actually ignores them (-q silent, non-0 = not ignored)
 if [[ -d "$REPO/.git" ]]; then
   notignored=()
   for p in 'AGENTS.local.md' '技术文档.md' 'docs/ops-history/x' 'catadata/x' 'backend/fitting_store/x' '.gitignore'; do
     git -C "$REPO" check-ignore -q -- "$p" 2>/dev/null || notignored+=("$p")
   done
   if [[ ${#notignored[@]} -gt 0 ]]; then
-    fail "忽略规则未生效" "${notignored[*]}"
-    note "文件里有对应行但 git 不认（可能被 -f 加过或有反向规则）。"
-    note "检查：git -C \"$REPO\" check-ignore -v -- <path>"
+    fail "Ignore rules not in effect" "${notignored[*]}"
+    note "The file has the corresponding line but git does not honor it (possibly added with -f or a negating rule exists)."
+    note "Check: git -C \"$REPO\" check-ignore -v -- <path>"
   else
-    pass "忽略规则生效" "5 个关键路径经 git check-ignore 验证"
+    pass "Ignore rules in effect" "5 key paths verified via git check-ignore"
   fi
 fi
 
 # ============================================================================
-section "3. git 状态"
+section "3. git status"
 # ============================================================================
 if ! git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
-  fail "git 仓库" "$REPO 不是 git 仓库"
+  fail "git repository" "$REPO is not a git repository"
 else
   BRANCH="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)"
   if [[ "$BRANCH" == "HEAD" ]]; then
-    warn "分支" "detached HEAD（改动容易丢）"
+    warn "Branch" "detached HEAD (changes are easily lost)"
   else
-    pass "分支" "$BRANCH"
+    pass "Branch" "$BRANCH"
   fi
   info "HEAD" "$(git -C "$REPO" log -1 --format='%h %ad %s' --date=short)"
 
   if git -C "$REPO" rev-parse --verify -q origin/main >/dev/null; then
     read -r ah bh < <(git -C "$REPO" rev-list --left-right --count HEAD...origin/main 2>/dev/null || echo "? ?")
     if [[ "$ah" == "?" ]]; then
-      info "与 origin/main" "无法比较"
+      info "vs origin/main" "cannot compare"
     elif [[ "$ah" == "0" && "$bh" == "0" ]]; then
-      pass "与 origin/main" "同步（0 ahead / 0 behind，基于上次 fetch）"
+      pass "vs origin/main" "in sync (0 ahead / 0 behind, based on the last fetch)"
     elif [[ "$bh" != "0" ]]; then
-      warn "与 origin/main" "落后 $bh 个提交（先 git pull --ff-only）"
+      warn "vs origin/main" "behind by $bh commits (run git pull --ff-only first)"
     else
-      info "与 origin/main" "领先 $ah 个提交（未推送）"
+      info "vs origin/main" "ahead by $ah commits (unpushed)"
     fi
   fi
 
   UNTRACKED="$(git -C "$REPO" status --porcelain --untracked-files=all | wc -l)"
   STAGED="$(git -C "$REPO" diff --cached --name-only | wc -l)"
   if [[ "$UNTRACKED" -gt 0 ]]; then
-    warn "未提交/未跟踪" "$UNTRACKED 个文件"
+    warn "Uncommitted/untracked" "$UNTRACKED files"
     git -C "$REPO" status --porcelain --untracked-files=all | head -5 | sed 's/^/        /'
-    [[ "$UNTRACKED" -gt 5 ]] && echo "        …另 $((UNTRACKED-5)) 个"
+    [[ "$UNTRACKED" -gt 5 ]] && echo "…and $((UNTRACKED-5)) more"
   else
-    pass "未提交/未跟踪" "工作区干净"
+    pass "Uncommitted/untracked" "the working tree is clean"
   fi
-  [[ "$STAGED" -gt 0 ]] && info "已 stage" "$STAGED 个文件"
+  [[ "$STAGED" -gt 0 ]] && info "Staged" "$STAGED files"
 fi
 
 # ============================================================================
-section "4. 已 stage 的危险内容"
+section "4. Dangerous staged content"
 # ============================================================================
 if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
-  # 未发布源：用本机名单派生的 glob 比对暂存文件的 basename（脚本内不含源名）
+  # Unpublished sources: compare staged files' basenames against globs derived from the local list (no source names in the script)
   if [[ ${#SENS_GLOBS[@]} -eq 0 ]]; then
-    warn "未发布源检查" "本机名单缺失或为空，跳过来源名级检查"
+    warn "Unpublished-source check" "the local list is missing or empty; skipping source-name-level checks"
   else
     SENSITIVE=""
     while IFS= read -r f; do
@@ -216,15 +216,15 @@ if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
       done
     done < <(git -C "$REPO" diff --cached --name-only 2>/dev/null || true)
     if [[ -n "$SENSITIVE" ]]; then
-      fail "未发布源数据被 stage" "命中本机名单（$SENS_LIST）"
+      fail "Unpublished source data staged" "hits the local list ($SENS_LIST)"
       printf '%s' "$SENSITIVE" | sed 's/^/        /'
-      note "修复：git restore --staged <文件>（这些不进公开仓库）"
+      note "Fix: git restore --staged <files> (these never enter the public repository)"
     else
-      pass "未发布源（按本机名单）" "未出现在代码仓库暂存区"
+      pass "Unpublished sources (per the local list)" "absent from the code repository's staging area"
     fi
   fi
 
-  # 数据仓库：任何被 catadata/.gitignore 排除的文件都不该出现在它的暂存区
+  # The data repository: nothing excluded by catadata/.gitignore should appear in its staging area
   if [[ -d "$DATA_DIR/.git" ]]; then
     BAD=""
     while IFS= read -r f; do
@@ -232,150 +232,150 @@ if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
       git -C "$DATA_DIR" check-ignore -q --no-index -- "$f" 2>/dev/null && BAD+="$f"$'\n'
     done < <(git -C "$DATA_DIR" diff --cached --name-only 2>/dev/null || true)
     if [[ -n "$BAD" ]]; then
-      fail "数据仓库暂存了被忽略文件" ""
+      fail "The data repository staged ignored files" ""
       printf '%s' "$BAD" | sed 's/^/        /'
-      note "修复：git -C catadata restore --staged <文件>"
+      note "Fix: git -C catadata restore --staged <files>"
     else
-      pass "数据仓库暂存区" "无被忽略的文件"
+      pass "The data repository's staging area" "no ignored files"
     fi
   fi
 
   CATA="$(git -C "$REPO" diff --cached --name-only | grep -E '^catadata/' || true)"
   if [[ -n "$CATA" ]]; then
-    fail "catadata/ 被 stage" ""
+    fail "catadata/ staged" ""
     echo "$CATA" | head -5 | sed 's/^/        /'
-    note "catadata 是独立的第二个仓库，不该出现在代码仓库的暂存区"
+    note "catadata is a separate second repository and must not appear in the code repository's staging area"
   else
-    pass "catadata/" "未出现在暂存区"
+    pass "catadata/" "absent from the staging area"
   fi
 
   BIG="$(git -C "$REPO" diff --cached --numstat 2>/dev/null | awk '$1=="-" {print $3}' || true)"
   if [[ -n "$BIG" ]]; then
-    warn "暂存区含二进制文件" "$(echo "$BIG" | tr '\n' ' ')"
-    note "确认不是 fitting_store / 备份 / 图像误入"
+    warn "Staging area contains binary files" "$(echo "$BIG" | tr '\n' ' ')"
+    note "Confirm these are not fitting_store / backups / images that strayed in"
   else
-    pass "暂存区文件类型" "无二进制大文件"
+    pass "Staged file types" "no large binary files"
   fi
 fi
 
 # ============================================================================
-section "5. Python 环境（绕开 conda 插件故障）"
+section "5. The Python environment (bypassing the conda plugin failure)"
 # ============================================================================
 PY="${AJST_PYTHON:-}"
-PY_SRC="环境变量 AJST_PYTHON"
+PY_SRC="the AJST_PYTHON environment variable"
 if [[ -z "$PY" ]]; then
   DROPIN="$HOME/.config/systemd/user/ajst-catalog.service.d/override.conf"
   if [[ -f "$DROPIN" ]]; then
     PY="$(grep -oP 'AJST_PYTHON=\K\S+' "$DROPIN" 2>/dev/null | tail -1)"
-    [[ -n "$PY" ]] && PY_SRC="systemd drop-in 的 AJST_PYTHON"
+    [[ -n "$PY" ]] && PY_SRC="the systemd drop-in's AJST_PYTHON"
   fi
 fi
 if [[ -z "$PY" ]] && [[ -f "$HOME/.config/ajst.env" ]]; then
   PY="$(grep -oP '^[[:space:]]*(export[[:space:]]+)?AJST_PYTHON=\K\S+' "$HOME/.config/ajst.env" 2>/dev/null | tail -1 | tr -d '"'"'"'')"
-  [[ -n "$PY" ]] && PY_SRC="~/.config/ajst.env 的 AJST_PYTHON"
+  [[ -n "$PY" ]] && PY_SRC="~/.config/ajst.env's AJST_PYTHON"
 fi
 
 if [[ -n "$PY" ]]; then
   if [[ -x "$PY" ]]; then
-    pass "解释器" "$PY"
-    info "来源" "$PY_SRC"
+    pass "Interpreter" "$PY"
+    info "Source" "$PY_SRC"
     if DEPS="$("$PY" -c 'import flask, sqlalchemy, psycopg2, astropy, numpy; print("ok")' 2>&1)"; then
-      pass "核心依赖" "flask / sqlalchemy / psycopg2 / astropy / numpy 均可导入"
+      pass "Core dependencies" "flask / sqlalchemy / psycopg2 / astropy / numpy all import"
     else
-      fail "核心依赖" "导入失败"
+      fail "Core dependencies" "imports failed"
       echo "$DEPS" | tail -3 | sed 's/^/        /'
-      note "注意：conda run 在这个环境上会崩并静默回退到 base python —— 必须直接用它"
+      note "Note: conda run crashes and silently falls back to base python on this environment — always use it directly"
     fi
   else
-    fail "解释器" "$PY 不存在或不可执行（来源：$PY_SRC）"
-    note "环境与解释器约定见 AGENTS.md §7；本机具体值（conda 环境、AJST_PYTHON）见 AGENTS.local.md"
+    fail "Interpreter" "$PY does not exist or is not executable (source: $PY_SRC)"
+    note "The environment and interpreter conventions are in AGENTS.md §7; this machine's concrete values (conda env, AJST_PYTHON) are in AGENTS.local.md"
   fi
 else
-  warn "解释器" "未找到 AJST_PYTHON（未设环境变量、无 systemd drop-in、无 ajst.env）"
-  note "手动 CLI 请显式指定：<conda env>/bin/python …（不要依赖 conda run）"
+  warn "Interpreter" "no AJST_PYTHON found (the environment variable unset, no systemd drop-in, no ajst.env)"
+  note "For manual CLI runs specify explicitly: <conda env>/bin/python … (never rely on conda run)"
 fi
 
 # ============================================================================
-section "6. 服务与数据库"
+section "6. Service and database"
 # ============================================================================
 ACTIVE="$(systemctl --user is-active ajst-catalog 2>/dev/null || true)"
 if [[ "$ACTIVE" == "active" ]]; then
-  pass "systemd 服务" "ajst-catalog active"
+  pass "systemd service" "ajst-catalog active"
 else
-  warn "systemd 服务" "ajst-catalog ${ACTIVE:-unknown}"
-  note "如果这是有意的，忽略；否则 systemctl --user restart ajst-catalog"
+  warn "systemd service" "ajst-catalog ${ACTIVE:-unknown}"
+  note "If this is intentional, ignore; otherwise systemctl --user restart ajst-catalog"
 fi
 
 BINDS="$(ss -ltn 2>/dev/null | awk -v p=":$PORT" '$4 ~ p {print $4}' | sort -u)"
 if [[ -z "$BINDS" ]]; then
-  info "端口 $PORT" "未监听"
+  info "Port $PORT" "not listening"
 elif echo "$BINDS" | grep -qE '^(0\.0\.0\.0|\*|\[::\])'; then
-  fail "端口 $PORT 绑定" "$(echo "$BINDS" | tr '\n' ' ')"
-  note "硬约定：只允许 127.0.0.1（AGENTS.md §7；不要移除该护栏、不要改回 0.0.0.0）"
-  note "需要外部可达请走 ssh -L $PORT:127.0.0.1:$PORT"
+  fail "Port $PORT binding" "$(echo "$BINDS" | tr '\n' ' ')"
+  note "Hard convention: 127.0.0.1 only (AGENTS.md §7; do not remove this guardrail, do not change it back to 0.0.0.0)"
+  note "For external reachability use ssh -L $PORT:127.0.0.1:$PORT"
 else
-  pass "端口 $PORT 绑定" "$(echo "$BINDS" | tr '\n' ' ')（仅 loopback）"
+  pass "Port $PORT binding" "$(echo "$BINDS" | tr '\n' ' ')（仅 loopback）"
 fi
 
 if [[ "$ACTIVE" == "active" ]]; then
   CODE="$(curl -s -o /dev/null -m 8 -w '%{http_code}' "http://127.0.0.1:$PORT/api/transients?limit=1" 2>/dev/null)"
   if [[ "$CODE" == "200" ]]; then
-    pass "HTTP 健康" "GET /api/transients?limit=1 → 200"
+    pass "HTTP health" "GET /api/transients?limit=1 → 200"
   else
-    fail "HTTP 健康" "返回 $CODE（期望 200）"
-    note "看日志：journalctl --user -u ajst-catalog -n 50 --no-pager"
+    fail "HTTP health" "returned $CODE (expected 200)"
+    note "Check the logs: journalctl --user -u ajst-catalog -n 50 --no-pager"
   fi
 fi
 
 if ! command -v psql >/dev/null 2>&1; then
-  info "psql" "未安装，跳过数据库直连检查"
+  info "psql" "not installed; skipping the direct database check"
 else
   ROWSTATS="$(psql -d "$DBNAME" -tAc \
     "SELECT (SELECT count(*) FROM transients)||' / '||(SELECT count(*) FROM lightcurves)" 2>&1)"
   if [[ "$ROWSTATS" =~ ^[0-9]+\ /\ [0-9]+$ ]]; then
     T="${ROWSTATS%% *}"; L="${ROWSTATS##* }"
     if [[ "$T" -gt 0 && "$L" -gt 0 ]]; then
-      pass "数据库 $DBNAME" "transients=$T  lightcurves=$L"
-      pnote "⚠ 涉及 etl / 回填 / 迁移前，先 pg_dump 到 catadata/backups/"
+      pass "Database $DBNAME" "transients=$T lightcurves=$L"
+      pnote "⚠ before anything touching etl / backfill / migration, pg_dump first to catadata/backups/"
     else
-      fail "数据库 $DBNAME" "行数为空！transients=$T lightcurves=$L"
-      note "疑似被清库。先停下，检查 latest backup：ls -lt $DATA_DIR/backups/*.sql | head"
+      fail "Database $DBNAME" "row counts are empty! transients=$T lightcurves=$L"
+      note "Suspected wipe. Stop first and check the latest backup: ls -lt $DATA_DIR/backups/*.sql | head"
     fi
   else
-    fail "数据库 $DBNAME" "连接/查询失败"
+    fail "Database $DBNAME" "connection/query failed"
     echo "$ROWSTATS" | tail -2 | sed 's/^/        /'
   fi
 fi
 
 # ============================================================================
-section "7. 备份与磁盘"
+section "7. Backups and disk"
 # ============================================================================
 NEWEST="$(find "$DATA_DIR/backups" -maxdepth 1 -name '*.sql*' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1)"
 NEWEST_TS="${NEWEST%% *}"
 if [[ -z "$NEWEST" ]]; then
-  warn "数据库备份" "catadata/backups 里没有任何 .sql"
-  note "无定时备份（crontab 空、无 systemd timer）。etl/迁移前手动 pg_dump"
+  warn "Database backups" "no .sql files at all in catadata/backups"
+  note "No scheduled backups (empty crontab, no systemd timer). pg_dump manually before etl/migrations"
 else
   AGE_D=$(( ( $(date +%s) - ${NEWEST_TS%%.*} ) / 86400 ))
   BNAME="$(basename "${NEWEST#* }")"
   if [[ "$AGE_D" -gt 14 ]]; then
-    warn "最近备份" "$BNAME（${AGE_D} 天前）"
-    note "备份全在同一块盘、无异地副本；不可再生的未发布源数据也在里面"
+    warn "Latest backup" "$BNAME (${AGE_D} days ago)"
+    note "All backups on the same disk, no offsite copy; the unreproducible unpublished source data is in there too"
   else
-    pass "最近备份" "$BNAME（${AGE_D} 天前）"
+    pass "Latest backup" "$BNAME (${AGE_D} days ago)"
   fi
-  info "备份目录" "$(du -sh "$DATA_DIR/backups" 2>/dev/null | cut -f1) / $(ls -1 "$DATA_DIR/backups"/*.sql 2>/dev/null | wc -l) 份"
+  info "Backup directory" "$(du -sh "$DATA_DIR/backups" 2>/dev/null | cut -f1) / $(ls -1 "$DATA_DIR/backups"/*.sql 2>/dev/null | wc -l) files"
 fi
 
 USE_PCT="$(df -P / | awk 'NR==2{gsub("%","",$5); print $5}')"
 if [[ -n "$USE_PCT" && "$USE_PCT" -gt 85 ]]; then
-  warn "根分区占用" "${USE_PCT}%"
+  warn "Root partition usage" "${USE_PCT}%"
 else
-  pass "根分区占用" "${USE_PCT}%"
+  pass "Root partition usage" "${USE_PCT}%"
 fi
 
 # ============================================================================
-section "8. 提交信息 scope 分布（信息项，为统一提交约定提供依据）"
+section "8. Commit-message scope distribution (informational; grounds for the unified commit convention)"
 # ============================================================================
 if [[ $QUIET -eq 0 ]] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$REPO" log -50 --format='%s' \
@@ -385,7 +385,7 @@ if [[ $QUIET -eq 0 ]] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; the
 fi
 
 # ============================================================================
-section "9. 提交约定（信息项；规范 docs/COMMIT-CONVENTION.md）"
+section "9. The commit convention (informational; the spec is docs/COMMIT-CONVENTION.md)"
 # ============================================================================
 if [[ $QUIET -eq 0 ]] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
   if git -C "$REPO" rev-parse --verify -q origin/main >/dev/null 2>&1; then
@@ -396,7 +396,7 @@ if [[ $QUIET -eq 0 ]] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; the
   UNPUSHED="$(git -C "$REPO" log $RANGE --format='%s' 2>/dev/null || true)"
   NUNP="$(printf '%s\n' "$UNPUSHED" | grep -c . || true)"
   if [[ "$NUNP" -eq 0 ]]; then
-    info "未推送提交" "0 条 —— 无提交约定可查"
+    info "Unpushed commits" "0 — no commit convention to check"
   else
     SCOPES='core|api|ui|data|etl|sedfit|hostfit|fitting|spectra|filters|extinction|scripts|tests|docs'
     VNEED="$(printf '%s\n' "$UNPUSHED" | grep -vE '^(docs|scripts):' || true)"
@@ -404,69 +404,69 @@ if [[ $QUIET -eq 0 ]] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; the
     NOVER="$(printf '%s\n' "$VNEED" | grep -vcE '[（(]v[0-9]+\.[0-9]+[）)]' || true)"
     BADSC="$(printf '%s\n' "$UNPUSHED" | grep -vEc "^($SCOPES):" || true)"
     NOAGT="$(git -C "$REPO" log $RANGE --format='%(trailers:key=Agent,valueonly)' 2>/dev/null | grep -c . || true)"
-    info "未推送提交" "$NUNP 条"
+    info "Unpushed commits" "$NUNP commits"
     if [[ "$NVNEED" -eq 0 ]]; then
-      info "版本标记（vX.YZ）" "本批无功能提交（docs/scripts 豁免版本号）"
+      info "Version tags (vX.YZ)" "no feature commits in this batch (docs/scripts are exempt from version tags)"
     elif [[ "$NOVER" -eq 0 ]]; then
-      pass "版本标记（vX.YZ）" "$NVNEED 条代码域提交全带"
+      pass "Version tags (vX.YZ)" "all $NVNEED code-domain commits carry one"
     else
-      # 版本号是"发布批次"概念，机器判不出某条提交是否属于批次 → 只记录不警告
-      info "版本标记（vX.YZ）" "$NOVER/$NVNEED 条代码域提交未带（发布批次才需要带）"
+      # The version number is a "release batch" concept; a machine cannot judge whether a commit belongs to a batch → recorded only, no warning
+      info "Version tags (vX.YZ)" "$NOVER/$NVNEED code-domain commits lack one (only release batches need them)"
     fi
     if [[ "$BADSC" -eq 0 ]]; then
-      pass "范围前缀" "全部在规范集合内"
+      pass "Scope prefixes" "all within the spec's set"
     else
-      warn "范围前缀" "$BADSC/$NUNP 条不在规范集合"
-      note "规范集合：$SCOPES（见 docs/COMMIT-CONVENTION.md）"
+      warn "Scope prefixes" "$BADSC/$NUNP outside the spec's set"
+      note "The spec's set: $SCOPES (see docs/COMMIT-CONVENTION.md)"
     fi
     if [[ "$NOAGT" -gt 0 ]]; then
-      info "Agent trailer" "$NOAGT/$NUNP 条带了（可选）"
+      info "Agent trailer" "$NOAGT/$NUNP carry one (optional)"
     fi
   fi
 fi
 
 # ============================================================================
 # ============================================================================
-section "10. 数据库↔文件一致性（只读）"
+section "10. Database↔file consistency (read-only)"
 # ============================================================================
 CHK="$REPO/scripts/check_db_file_sync.py"
 if [[ ! -f "$CHK" ]]; then
-  info "一致性检查" "缺少 scripts/check_db_file_sync.py"
+  info "Consistency check" "scripts/check_db_file_sync.py missing"
 elif [[ -z "$PY" || ! -x "$PY" ]]; then
-  info "一致性检查" "未解析到解释器，跳过（见第 5 组）"
+  info "Consistency check" "no interpreter resolved; skipped (see group 5)"
 else
   RC=0
   OUT="$("$PY" "$CHK" --quiet 2>&1)" || RC=$?
   case "$RC" in
-    0) pass "库↔文件" "$(printf '%s' "$OUT" | head -1 | sed 's/^\[OK\] //')" ;;
-    1) warn "库↔文件有差异" "$(printf '%s' "$OUT" | sed -n '2p' | sed 's/^ *//')"
-       note "重建/--sync 会把它们灌回库；清理：python3 backend/etl.py --dump --prune（移到 backups/，可逆）" ;;
-    *) info "一致性检查" "跳过（退出码 $RC）：$(printf '%s' "$OUT" | head -1)" ;;
+    0) pass "Database ↔ files" "$(printf '%s' "$OUT" | head -1 | sed 's/^\[OK\] //')" ;;
+    1) warn "Database ↔ files differ" "$(printf '%s' "$OUT" | sed -n '2p' | sed 's/^ *//')"
+       note "A rebuild/--sync would pour them back into the database; cleanup: python3 backend/etl.py --dump --prune (moved to backups/, reversible)" ;;
+    *) info "Consistency check" "Skipped (exit code $RC): $(printf '%s'"$OUT" | head -1)" ;;
   esac
 fi
 
-# 入口文件必须是薄指针：内容只维护在 AGENTS.md，别在入口文件里堆正文
+# The entry files must be thin pointers: content is maintained only in AGENTS.md; never stuff body text into an entry file
 if [[ $QUIET -eq 0 ]]; then
   for f in CLAUDE.md; do
     if [[ -f "$REPO/$f" ]]; then
       n="$(wc -l < "$REPO/$f")"
       if [[ "$n" -gt 15 ]] || grep -qE '^## ' "$REPO/$f"; then
-        warn "入口文件 $f" "疑似被塞入正文（$n 行）；只允许是指向 AGENTS.md 的薄指针"
+        warn "Entry file $f" "suspected body text stuffed in ($n lines); only a thin pointer to AGENTS.md is allowed"
       else
-        pass "入口文件 $f" "薄指针（$n 行）"
+        pass "Entry file $f" "a thin pointer ($n lines)"
       fi
     fi
   done
 fi
 
 # ============================================================================
-printf '\n%s──── 总结 ────%s\n' "$C_B" "$C_0"
+printf '\n%s──── Summary ────%s\n' "$C_B" "$C_0"
 if [[ "$FAILS" -eq 0 && "$WARNS" -eq 0 ]]; then
-  printf '  %s全部通过%s\n\n' "$C_G" "$C_0"
+  printf '%sAll checks passed%s\n\n' "$C_G" "$C_0"
 elif [[ "$FAILS" -eq 0 ]]; then
-  printf '  %s%d 项警告%s，无阻塞项 —— 可以开工，但先看上面标 ! 的行\n\n' "$C_Y" "$WARNS" "$C_0"
+  printf '%s%d warnings%s, no blockers — you can start work, but first review the lines flagged with !\n\n' "$C_Y" "$WARNS" "$C_0"
 else
-  printf '  %s%d 项失败%s / %d 项警告 —— %s先别开工%s，修完再跑一次\n\n' \
+  printf '%s%d failures%s / %d warnings — %sdo not start work yet%s; fix them and run again\n\n' \
     "$C_R" "$FAILS" "$C_0" "$WARNS" "$C_R" "$C_0"
 fi
 exit $(( FAILS > 0 ? 1 : 0 ))

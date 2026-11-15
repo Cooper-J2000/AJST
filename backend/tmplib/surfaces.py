@@ -33,7 +33,7 @@ class SingleFlight(Exception):
     """ST-5/IA-5: the same template id is already building."""
 
     def __init__(self, template_id: str):
-        super().__init__(f"模板 {template_id} 正在建面/重建中")
+        super().__init__(f"Template {template_id} is undergoing a surface build/rebuild")
         self.template_id = template_id
 
 
@@ -57,7 +57,7 @@ def build_surface(template_id: str, root=None):
     try:
         yaml_path = paths.template_yaml(base, template_id)
         surf, qc, out = cs.build_template(yaml_path, base)  # R-01
-        engine.reset_caches()  # 新面/新 QC 进缓存前失效旧的（A-3 反面：这是写路径）
+        engine.reset_caches()  # Invalidate the old cache entries before new surfaces/QC enter (the opposite of A-3: this is the write path)
         return surf, qc, out
     finally:
         lock.release()

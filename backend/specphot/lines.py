@@ -1,39 +1,4 @@
-"""specphot S3 谱线测量——纯函数层（02 规格 §3.9 + §3.9.3，P3 切片 1）。
-
-交付：选区与双掩膜（F-34…F-36/F-72）+ 基线（F-36，加性/乘性双路径，poly 按
-F-62）+ 轮廓拟合（gauss1/gauss2/lorentz/voigt，ln λ 空间 F-70；voigt 属 P3b、
-闸门后——全库无 R（r_source='none'，M-4 未完成）⇒ E-14 拒绝维持，F-39）+
-EW 闭式三项分解（F-41/F-96）+ line_flux/depth（F-67）+ 生长曲线（F-71/CA-27）
-+ snr_res 门（F-68）+ 自助对照（F-95②/F-96⑦/CA-44⑥）+ 天光发射线联合线性
-扣除（F-86，U-31='subtract'，P3c 真解锁；CA-37 退回 mask）。API-4（POST /line）
-由 lines_api.py 装配（P3 切片 2 上线，meta.py 的 501 占位已删除），本模块保持
-纯函数、不接 API 路由。
-
-纪律锚点：
-  - 引擎唯一化（F-91）：一律 least_squares(method='trf', x_scale='jac',
-    diff_step=C_DIFF_STEP, max_nfev=C_NFEV_MAX)；禁 'lm'/curve_fit/loss=；
-    engine_status 九键回显；协方差经 continuum._cov_from_jac 全有/全无（F-93，
-    chi2=2·cost、infl 只放大不缩小）。
-  - 联合基线（F-96⑥）：多项式基线系数与线参数进同一个 θ，禁止把基线当无误差
-    的已知量——EW/depth 误差若不含基线项 ⇒ E-15（d 类，F-94③）。
-  - EW 项分解（F-96②③）：ew_err_terms{photon, continuum, continuum_coherent}
-    三键必须齐全；ew_err_form='two_term'；窗口因子 (Δλ−W) 由 EW 定义就地导出
-    （δW = −(Δλ−W)·δC/C）；coherent/continuum > 3× ⇒ CA-44⑤（baseline.order、
-    Δλ、W 进说明，TXT-23），禁止为消除它改公式或缩窗口而不声明。
-  - 符号与空值（F-67）：内部恒算有符号 W_signed，对外 ew_obs_aa=|W_signed| 并
-    同时回显 line_kind 与 ew_signed_aa；吸收线 line_flux 恒 null（写 0/负值都
-    算实现错误），发射线 depth 恒 null，两者不得互填。
-  - 宽度口径（F-39/F-70/TXT-8）：全库无 R ⇒ 宽度只作观测宽度 fwhm_obs_aa 报告
-    （TXT-8 常驻脚注）；FWHM 在 u=lnλ 空间解出后乘 λ 换回 Å；EW/线流量积分
-    恒在 λ 空间（Jacobian dλ=λ·du 显式在 dλ 数组上，禁把 u 空间面积当 EW）。
-  - 速度族留位（F-38②/M-6）：线表帧未复核 ⇒ vel_shift_kms/vel_fwhm_kms/
-    fwhm_intr_aa/z_fit 恒 null + 留位理由（E-14 line_frame_unverified 的接口
-    位）；本模块不实现速度/红移反推（P3c）。
-  - 预算（F-95③/Q-15）：自助重拟合 ≤ min(C_BOOT_N, C_BOOT_N_BUDGET 共享池，
-    请求侧经 budget_left 传入余量)，超限回落 + boot_budget_applied + CA-44③；
-    闭式 vs 自助差 > 2× ⇒ CA-44⑥ 且两个都列（T-65）。seed 契约同 Q-35
-    （Generator(PCG64(seed))，rng_algo='pcg64'；err_seed null ⇒ spec_hash 派生）。
-"""
+"specphot S3's line measurement — the pure-function layer (spec 02 §3.9 + §3.9.3, P3 slice 1). Delivered: selection and the dual mask (F-34…F-36/F-72) + the baseline (F-36, additive/multiplicative dual paths, poly per F-62) + profile fitting (gauss1/gauss2/lorentz/voigt, ln λ space F-70; voigt belongs to P3b and sits behind the gate — the whole catalog lacks R (r_source='none', M-4 unfinished) ⇒ the E-14 refusal stands, F-39) + the EW closed form's three-term decomposition (F-41/F-96) + line_flux/depth (F-67) + the curve of growth (F-71/CA-27) + the snr_res gate (F-68) + the bootstrap cross-check (F-95②/F-96⑦/CA-44⑥) + the sky emission lines' joint linear subtraction (F-86, U-31='subtract', P3c's true unlock; a CA-37 fallback to mask). API-4 (POST /line) is assembled by lines_api.py (live since P3 slice 2; meta.py's 501 placeholder deleted), and this module stays pure-function with no API routes. Discipline anchors: - Engine unification (F-91): always least_squares(method='trf', x_scale='jac', diff_step=C_DIFF_STEP, max_nfev=C_NFEV_MAX); 'lm'/curve_fit/loss= forbidden; engine_status's nine keys echoed; covariance via continuum._cov_from_jac all-or-nothing (F-93, chi2=2·cost, infl only inflating). - The joint baseline (F-96⑥): the polynomial baseline coefficients and the line parameters enter the same θ; treating the baseline as an error-free known quantity is forbidden — EW/depth errors without the baseline term ⇒ E-15 (class d, F-94③). - The EW term decomposition (F-96②③): ew_err_terms{photon, continuum, continuum_coherent}'s three keys must all be present; ew_err_form='two_term'; the window factor (Δλ−W) is derived in place from the EW definition (δW = −(Δλ−W)·δC/C); coherent/continuum > 3× ⇒ CA-44⑤ (baseline.order, Δλ, W into the note, TXT-23); changing the formula or shrinking the window to make it disappear without declaring is forbidden. - Signs and empties (F-67): internally always compute the signed W_signed, exposing ew_obs_aa=|W_signed| outward while echoing both line_kind and ew_signed_aa; an absorption line's line_flux is always null (writing 0/negative counts as an implementation error) and an emission line's depth always null; never filling one into the other. - The width convention (F-39/F-70/TXT-8): the whole catalog lacks R ⇒ widths are reported only as the observed width fwhm_obs_aa (TXT-8's permanent footnote); the FWHM solved in u=lnλ space is multiplied by λ back to Å; EW/line-flux integrals are always in λ space (the Jacobian dλ=λ·du explicit on the dλ array; treating the u-space area as the EW is forbidden). - The velocity-family slots (F-38②/M-6): the line table's frames unverified ⇒ vel_shift_kms/vel_fwhm_kms/fwhm_intr_aa/z_fit always null + the slot reason (the interface slot of E-14 line_frame_unverified); this module implements no velocity/redshift inversion (P3c). - The budget (F-95③/Q-15): bootstrap refits ≤ min(C_BOOT_N, the shared C_BOOT_N_BUDGET pool, with the request side passing the remaining allowance via budget_left), falling back when over + boot_budget_applied + CA-44③; a closed-form vs bootstrap difference > 2× ⇒ CA-44⑥ with both listed (T-65). The seed contract follows Q-35 (Generator(PCG64(seed)), rng_algo='pcg64'; a null err_seed ⇒ derived from spec_hash)."
 import math
 
 import numpy as np
@@ -41,7 +6,7 @@ import scipy
 from scipy.optimize import least_squares
 
 from . import errors as _errs                        # rho_lag1 / corr_inflation
-from . import continuum as _ct                       # 引擎/协方差/白化复用
+from . import continuum as _ct                       # Engine/covariance/whitening reuse
 from .constants import (C_BASE_ITER, C_BASE_SIDE, C_BOOT_N, C_BOOT_N_BUDGET,
                         C_CLIP_NSIGMA, C_COND_MAX, C_DEGEN_RHO, C_DIFF_STEP,
                         C_DLAM_OVER_FWHM_MAX, C_LINE_SNR_MIN, C_LINE_WIN,
@@ -51,22 +16,21 @@ from .constants import (C_BASE_ITER, C_BASE_SIDE, C_BOOT_N, C_BOOT_N_BUDGET,
 from .continuum import (ENGINE, _cov_from_jac, _cov_path, _FTOL, _infl,
                         _posthoc_optimality, _resolve_seed, _whiten)
 
-# F-71 的柱密度系数 N = K·W[mÅ]/(λ0²[Å]·f)：K = m_e c²/(π e²)（cgs）= 1.1296e12
-# cm⁻¹，经 Å↔cm 换算（W_mÅ→1e-11 cm、λ0²→1e-16 cm²）恰乘 1e5 ⇒ 1.1296e17。
-# 规格明文「就地导出、不抄二手数值」——tests 由 scipy.constants 逐项复算钉值。
+# F-71's column-density coefficient N = K·W[mÅ]/(λ0²[Å]·f): K = m_e c²/(π e²) (cgs) = 1.1296e12
+# cm⁻¹; through the Å↔cm conversions (W_mÅ→1e-11 cm, λ0²→1e-16 cm²) it picks up exactly 1e5 ⇒ 1.1296e17.
+# The spec states plainly "derive in place, never copy second-hand values" — tests pin the value by recomputing each item from scipy.constants.
 N_COEF_CGS = 1.1296e17
 
 _LINE_KINDS = ('emission', 'absorption')
-_PROFILES = ('gauss1', 'gauss2', 'lorentz', 'voigt')  # voigt 闸门后（F-39/U-26）
+_PROFILES = ('gauss1', 'gauss2', 'lorentz', 'voigt')  # voigt behind the gate (F-39/U-26)
 _NPAR_OF = {'gauss1': 3, 'gauss2': 3, 'lorentz': 3, 'voigt': 4}
 _FWHM_U_GAUSS = 2.0 * math.sqrt(2.0 * math.log(2.0))   # 2.3548（F-70）
-_TXT8 = ('未提供仪器分辨率：宽度是观测宽度（含仪器卷积），不是本征线宽（TXT-8）')
-_VEL_SLOT = ('P3c 留位：线表帧未经 M-6 复核，速度族/去卷积/红移反推禁用'
-             '（F-38②/E-14 line_frame_unverified）')
+_TXT8 = ('No instrument resolution provided: the width is the observed width (including instrumental convolution), not the intrinsic line width (TXT-8)')
+_VEL_SLOT = ('Reserved for P3c: the line-table frame has not been reviewed by M-6; the velocity family/deconvolution/redshift back-inference are disabled (F-38②/E-14 line_frame_unverified)')
 
 
 class LineError(Exception):
-    """S3 线测量侧拒绝（带 E-/CA- 码与 reason；结构对齐 SpecLoadError）。"""
+    'S3 line-measurement-side rejection (with E-/CA- codes and reason; structure aligned with SpecLoadError).'
 
     def __init__(self, code, reason, details=None):
         super().__init__(f'{code}: {reason}')
@@ -81,10 +45,10 @@ def _warn(code, message, **kw):
     return w
 
 
-# ─── 1. 选区与双掩膜（F-34/F-35/F-72；两类措辞不得混用，T-20） ────────────
+# 1. Selection and the dual mask (F-34/F-35/F-72; the two kinds' wording must never be mixed, T-20)
 
 def _segs_in(lo, hi, table):
-    """与 [lo,hi] 相交的掩膜段（截到窗内）。"""
+    'Mask segments intersecting [lo,hi] (clipped to the window).'
     out = []
     for row in table:
         a, b = max(float(row[0]), lo), min(float(row[1]), hi)
@@ -101,7 +65,7 @@ def _excluded_mask(lam, win):
 
 
 def _window_mask(lam, win):
-    """窗内、未掩、有限像素的布尔掩膜（线区拟合/积分像素集）。"""
+    'The boolean mask of in-window, unmasked, finite pixels (the fitting/integration pixel set of the line region).'
     fin = np.isfinite(lam)
     ok = fin & (lam >= win['lo']) & (lam <= win['hi']) & ~_excluded_mask(lam, win)
     return ok
@@ -109,74 +73,57 @@ def _window_mask(lam, win):
 
 def select_window(lam, lam_center, line_kind, *, half_width=C_LINE_WIN,
                   mask_abs=None, mask_emis=None):
-    """F-35 步 1 选区 + F-72 两类掩膜（处理方式不同、分开登记）。
-
-    掩膜命中段的 reason 措辞钉死：'因大气吸收排除'（只能剔除，F-72①）/
-    '因天光发射排除'（默认剔除；按线形扣除属 diagnostics 的 P3c 入口，F-72②）。
-    F-72③：判定为发射线且线心落在大气吸收带内、或判定为吸收线且线心落在气辉
-    线上 ⇒ E-14 拒绝该测量并写明理由（红移平移后的候选线同查——平移由调用方
-    在观测系给；M-6 未复核前本模块不做 z 平移）。
-    """
+    "F-35 step 1 selection + F-72's two mask kinds (different handling, registered separately). The reason wording of mask-hit segments is pinned: 'excluded due to atmospheric absorption' (can only be removed, F-72①) / 'excluded due to sky emission' (removed by default; line-profile subtraction belongs to diagnostics' P3c entry, F-72②). F-72③: judged an emission line with the line center inside an atmospheric absorption band, or judged an absorption line with the center on an airglow line ⇒ E-14 refusing the measurement with the reason stated (redshift-shifted candidate lines are checked the same way — the shift is given by the caller in the observer frame; before M-6 is re-verified this module performs no z shifting)."
     if line_kind not in _LINE_KINDS:
-        raise LineError('E-14', f'line_kind 必填且 ∈ {_LINE_KINDS}（F-66，无默认）',
+        raise LineError('E-14', f"line_kind is required and must be ∈ {_LINE_KINDS} (F-66; no default)",
                         {'reason': 'line_kind_required'})
     lam = np.asarray(lam, dtype=float)
     center = float(lam_center)
     lo, hi = center - float(half_width), center + float(half_width)
     if lo < float(lam.min()) or hi > float(lam.max()):
-        raise LineError('E-04', 'too_few_pixels: 线窗越出谱覆盖',
+        raise LineError('E-04', 'too_few_pixels: the line window extends beyond the spectral coverage',
                         {'window': [lo, hi]})
     m_abs = C_MASK_ABS_TABLE if mask_abs is None else mask_abs
     m_emis = C_MASK_EMIS_TABLE if mask_emis is None else mask_emis
-    for row in m_abs:                                 # F-72③ 发射 × 吸收带
+    for row in m_abs:                                 # F-72③ emission × absorption band
         if row[0] <= center <= row[1]:
-            raise LineError('E-14', '发射线线心 %.2f Å 落在大气吸收带（%s）内，'
-                            '拒绝该测量（F-72③）' % (center, row[2]),
+            raise LineError('E-14', 'The emission-line center %.2f Å falls inside an atmospheric absorption band (%s); this measurement is rejected (F-72③)' % (center, row[2]),
                             {'reason': 'line_center_in_abs_band'})
-    if line_kind == 'absorption':                     # F-72③ 吸收 × 气辉线
+    if line_kind == 'absorption':                     # F-72③ absorption × airglow line
         for row in m_emis:
             if row[0] <= center <= row[1]:
-                raise LineError('E-14', '吸收线线心 %.2f Å 落在天光发射线（%s）上，'
-                                '拒绝该测量（F-72③）' % (center, row[2]),
+                raise LineError('E-14', 'The absorption-line center %.2f Å falls on a sky emission line (%s); this measurement is rejected (F-72③)' % (center, row[2]),
                                 {'reason': 'line_center_in_skyline'})
-    # Q-20 vs F-72③ 张力登记（本切片不改行为，API-4 切片须显式调和）：
-    # Q-20 规定拒测理由为单一 reason='mask_conflict'；F-72③/T-20 则要求两类
-    # 掩膜（大气吸收带 / 天光发射线）措辞可分辨。本实现按 F-72③ 取双 reason
-    # （line_center_in_abs_band / line_center_in_skyline），与 Q-20 的字面
-    # 不一致——API-4 装配层对外暴露 reason 前必须显式调和（映射回
-    # mask_conflict 或修订 Q-20），禁止两头都不提。
-    excluded = [(a, b, '因大气吸收排除：%s' % name) for a, b, name
+    # The Q-20 vs F-72③ tension registered (this slice changes no behavior; the API-4 slice must reconcile explicitly):
+    # Q-20 requires the refusal reason to be the single reason='mask_conflict'; F-72③/T-20 require the two mask kinds
+    # (atmospheric absorption bands / sky emission lines) to be wording-distinguishable. This implementation takes the dual reasons per F-72③
+    # (line_center_in_abs_band / line_center_in_skyline), literally inconsistent with Q-20 — the API-4 assembly layer must reconcile
+    # explicitly before exposing the reason outward (mapping back to
+    # mask_conflict or revising Q-20); leaving both unaddressed is forbidden.
+    excluded = [(a, b, 'Excluded due to atmospheric absorption: %s' % name) for a, b, name
                 in _segs_in(lo, hi, m_abs)]
-    excluded += [(a, b, '因天光发射排除：%s' % name) for a, b, name
+    excluded += [(a, b, 'Excluded due to sky emission: %s' % name) for a, b, name
                  in _segs_in(lo, hi, m_emis)]
     excl_d = [{'lo': a, 'hi': b, 'reason': r} for a, b, r in excluded]
     n_win = int(np.count_nonzero(
         np.isfinite(lam) & (lam >= lo) & (lam <= hi)
         & ~_excluded_mask(lam, {'excluded': excl_d})))
     if n_win <= 0:
-        # F-72③「发射×气辉不拒」的空窗支路：掩膜把整个线窗剔光 ⇒ 测量不可行，
-        # 按 E-04 显式拒（too_few_pixels），不得让空窗流入积分层（P3 切片 2
-        # 评审修复：此前 IndexError 于 _ew_terms 的 lw[-1]）。
-        raise LineError('E-04', 'too_few_pixels: 线窗内无未掩膜的可用像素'
-                        '（F-72 掩膜剔除后窗口为空）', {'window': [lo, hi]})
+        # F-72③'s "emission × airglow does not refuse" empty-window branch: the mask removes the whole line window ⇒ the measurement is infeasible,
+        # refused explicitly as E-04 (too_few_pixels); an empty window must never flow into the integration layer (fixed in the P3 slice 2
+        # review: previously an IndexError at _ew_terms' lw[-1]).
+        raise LineError('E-04', 'too_few_pixels: no unmasked usable pixels inside the line window (the window is empty after F-72 mask removal)', {'window': [lo, hi]})
     return {'lo': lo, 'hi': hi, 'center': center, 'line_kind': line_kind,
             'excluded': excl_d, 'n_pix_win': n_win}
 
 
 def _sideband_idx(lam, win, n_side=C_BASE_SIDE):
-    """F-36：窗两侧各 n_side 个基线点（跳过掩膜/非有限像素，向外交替扫描）。
-
-    方向纪律（P0 评审修正）：lo 边从窗外第一点向 −1 方向扫（窗**外**），
-    hi 边向 +1 方向扫。此前 lo 边从 searchsorted 的窗内首点向 +1 扫，把
-    侧带采进线窗内部、压在线翼上 ⇒ 粗采样+宽线下 EW 系统性偏小可达 −50%
-    量级（评审实测 gauss FWHM=30 ⇒ −32.6%、lorentz ⇒ −44.9%），违反 F-36
-    「线区两侧各 C_BASE_SIDE 点」与本文档 string 的「向外」承诺。
-    """
+    'F-36: n_side baseline points on each side of the window (skipping masked/non-finite pixels, scanning alternately outward). Direction discipline (the P0 review fix): the lo edge scans from the first point outside the window toward −1 (**outside** the window), and the hi edge toward +1. Previously the lo edge scanned from searchsorted\'s first in-window point toward +1, sampling the sidebands into the line window\'s interior and pressing onto the line wings ⇒ for coarse sampling + wide lines the EW was systematically too small by up to −50% (review-measured: gauss FWHM=30 ⇒ −32.6%, lorentz ⇒ −44.9%), violating F-36\'s "C_BASE_SIDE points on each side of the line region" and this document string\'s "outward" promise.'
     idx_all = np.flatnonzero(np.isfinite(lam))
     excl = _excluded_mask(lam, win)
     out = []
-    # lo 边：searchsorted(side='left') 给窗内首点，−1 即窗外末点；hi 边：
-    # searchsorted 本身就是窗外首点。两支都从窗沿**向外**步进。
+    # The lo edge: searchsorted(side='left') gives the first in-window point, so −1 is the last out-of-window point; the hi edge:
+    # searchsorted itself is the first out-of-window point. Both branches step **outward** from the window edges.
     for j0, step in ((int(np.searchsorted(lam[idx_all], win['lo'])) - 1, -1),
                      (int(np.searchsorted(lam[idx_all], win['hi'])), +1)):
         got, j = [], j0
@@ -186,19 +133,19 @@ def _sideband_idx(lam, win, n_side=C_BASE_SIDE):
                 got.append(i)
             j += step
         if len(got) < n_side:
-            raise LineError('E-04', 'too_few_pixels: 基线侧带点数不足（F-36）',
+            raise LineError('E-04', 'too_few_pixels: too few points in the baseline side band (F-36)',
                             {'side_points': len(got), 'need': n_side})
         out.append(got)
     return out[0] + out[1]
 
 
-# ─── 2. 基线（F-36：poly 按 F-62——Chebyshev + ln λ + cond_2 回显） ────────
+# 2. The baseline (F-36: poly per F-62 — Chebyshev + ln λ + a cond_2 echo)
 
 def _axis_params(lam_region):
     ln = np.log(np.asarray(lam_region, dtype=float))
     a, b = float(ln.min()), float(ln.max() - ln.min())
     if b <= 0:
-        raise LineError('E-04', 'too_few_pixels: ln λ 覆盖为零')
+        raise LineError('E-04', 'too_few_pixels: ln λ coverage is zero')
     return a, b
 
 
@@ -217,17 +164,7 @@ def _cheb_design(u, order):
 
 
 def baseline_fit(lam, flux, sigma, side_idx, region_idx, order=3):
-    """F-36 步 2：侧带 poly 基线（每侧 C_BASE_SIDE 点、C_BASE_ITER 次 σ 裁剪）。
-
-    裁剪在加权残差 (F−C)/σ 上做稳健 σ 裁剪（尺度 s = C_MAD_SCALE·MAD、阈
-    C_CLIP_NSIGMA；与 preprocess 离群候选同式，只服务初值与口径回显）。系数
-    只是联合拟合的初值来源（F-91⑤）；cond_2 回显按 F-62③、线性层 lstsq(SVD)
-    禁正规方程（F-62②）。返回 dict（coef/order/cond_2/poly_basis/axis/n_clip/
-    active/ca20）。
-    F-62③ 降阶：cond_2 > C_COND_MAX ⇒ 降一阶重拟并挂 CA-20，逐级降到 0 阶
-    （常数）；0 阶仍超限 ⇒ 拒测 E-14（reason=baseline_cond_max；0 阶 Cheb
-    设计矩阵是全 1 列、cond 恒 1，实际只有活动点不足/权重病态可达）。
-    """
+    "F-36 step 2: the sideband poly baseline (C_BASE_SIDE points per side, C_BASE_ITER rounds of σ clipping). The clipping is a robust σ clip on the weighted residual (F−C)/σ (scale s = C_MAD_SCALE·MAD, threshold C_CLIP_NSIGMA; the same formula as preprocess's outlier candidates, serving only initial values and the convention echo). The coefficients are only the joint fit's initial-value source (F-91⑤); cond_2 is echoed per F-62③, with the linear layer lstsq(SVD) and normal equations forbidden (F-62②). Returns a dict (coef/order/cond_2/poly_basis/axis/n_clip/active/ca20). F-62③' order reduction: cond_2 > C_COND_MAX ⇒ refit one order lower with CA-20, stepping down to order 0 (a constant); still over at order 0 ⇒ refuse the measurement E-14 (reason=baseline_cond_max; an order-0 Cheb design matrix is an all-ones column with cond always 1, so in practice only too few active points/pathological weights can reach it)."
     lam = np.asarray(lam, dtype=float)
     f = np.asarray(flux, dtype=float)
     sg = np.asarray(sigma, dtype=float)
@@ -237,10 +174,10 @@ def baseline_fit(lam, flux, sigma, side_idx, region_idx, order=3):
     u_side = _u_of(lam[side_idx], axis)
 
     def _clip_fit(od):
-        """给定阶数的 σ 裁剪 + 加权 lstsq + cond_2（F-62③ 线性层纪律）。"""
+        "σ clipping at the given order + weighted lstsq + cond_2 (F-62③'s linear-layer discipline)."
         active = np.ones(side_idx.size, dtype=bool)
         n_clip = 0
-        for _ in range(C_BASE_ITER):                  # C_BASE_ITER 次迭代裁剪
+        for _ in range(C_BASE_ITER):                  # C_BASE_ITER iterations of clipping
             coef, *_ = np.linalg.lstsq(_cheb_design(u_side, od)[active],
                                        f[side_idx[active]] / sg[side_idx[active]],
                                        rcond=None)
@@ -258,35 +195,33 @@ def baseline_fit(lam, flux, sigma, side_idx, region_idx, order=3):
         M_w = _cheb_design(u_side, od)[active] / sg[side_idx[active]][:, None]
         d_w = f[side_idx[active]] / sg[side_idx[active]]
         cond = (math.inf if M_w.shape[0] < M_w.shape[1]
-                else float(np.linalg.cond(M_w)))      # F-62③ cond_2 回显
+                else float(np.linalg.cond(M_w)))      # F-62③' cond_2 echo
         coef, *_ = np.linalg.lstsq(M_w, d_w, rcond=None)
         return active, n_clip, coef, cond, M_w
 
     order_try = int(order)
     ca20 = []
     active, n_clip, coef, cond, M_w = _clip_fit(order_try)
-    while cond > C_COND_MAX and order_try > 0:        # F-62③ 自动降阶 + CA-20
+    while cond > C_COND_MAX and order_try > 0:        # F-62③' automatic order reduction + CA-20
         ca20.append(_warn(
-            'CA-20', 'cond_2=%.3g > C_COND_MAX=%s：基线 poly 自动降阶 '
-            '%d→%d 并重拟（F-62③）' % (cond, C_COND_MAX, order_try,
+            'CA-20', 'cond_2=%.3g > C_COND_MAX=%s: the baseline poly is automatically downgraded from order %d to %d and refitted (F-62③)' % (cond, C_COND_MAX, order_try,
                                        order_try - 1)))
         order_try -= 1
         active, n_clip, coef, cond, M_w = _clip_fit(order_try)
-    if cond > C_COND_MAX:                             # 0 阶（常数）仍超 ⇒ 拒测
-        raise LineError('E-14', 'cond_2=%.3g 降到 0 阶（常数基线）仍超 '
-                        'C_COND_MAX=%s，拒该基线拟合（F-62③/E-14）'
+    if cond > C_COND_MAX:                             # Still over at order 0 (a constant) ⇒ refuse the measurement
+        raise LineError('E-14', 'cond_2=%.3g still exceeds C_COND_MAX=%s after downgrading to order 0 (a constant baseline); this baseline fit is rejected (F-62③/E-14)'
                         % (cond, C_COND_MAX), {'reason': 'baseline_cond_max'})
-    # 侧带安置协方差（F-96⑥ 括号支「分块求解后按 F-93 拼接」）：Σ_cc,side =
-    # (M̃ᵀM̃)⁻¹·s²，s² = 侧带白化残差方差。EW/线流量的连续谱安置项用它而不是
-    # 联合后验——基线安置由 F-36 的设计（每侧 C_BASE_SIDE 点）钉死，与线窗
-    # 宽度无关，F-96③ 的窗口因子 (Δλ−W) 才得以如字面成立（T-65）；线参数
-    # （λ/FWHM/depth）的误差仍走联合 Σ_θ（F-96⑥ 主支，含非对角）。全有/全无
-    # 截断同 F-93②；侧带协方差不可得 ⇒ EW 基线项缺失（E-15 d 类的触发源）。
+    # The sideband placement covariance (F-96⑥'s parenthetical branch "solve blockwise, then stitch per F-93"): Σ_cc,side
+    # = (M̃ᵀM̃)⁻¹·s², with s² = the sideband whitened-residual variance. The EW/line-flux continuum-placement terms use this, not the
+    # joint posterior — the baseline placement is pinned by F-36's design (C_BASE_SIDE points per side) and is independent of the line-window
+    # width, which is what lets F-96③'s window factor (Δλ−W) hold literally (T-65); the line parameters'
+    # (λ/FWHM/depth) errors still go through the joint Σ_θ (F-96⑥'s main branch, with off-diagonals). The all-or-nothing
+    # truncation follows F-93②; when the sideband covariance is unavailable ⇒ the EW baseline term is missing (the trigger source of E-15's class d).
     dof_side = int(M_w.shape[0]) - M_w.shape[1]
     cov_side, cov_side_reason = _cov_from_jac(M_w, dof_side)
-    # cov_side 保持 σ 列直信的确定值（(M̃ᵀM̃)⁻¹，F-41 的 σ_C 即 σ 列）：不放
-    # 采样噪声进协方差（T-65 的窗口因子断言才可复现）；过离散由 CA-44⑥/⑤
-    # 与联合拟合侧的 infl 纪律（F-93④）兜底，不在安置项里二次放大。
+    # cov_side keeps the σ-column-trusted deterministic value ((M̃ᵀM̃)⁻¹, F-41's σ_C being the σ column): sampling noise is not
+    # put into the covariance (so T-65's window-factor assertion is reproducible); over-dispersion is backstopped by CA-44⑥/⑤
+    # and the joint-fit side's infl discipline (F-93④), never inflated again inside the placement terms.
     return {'coef': coef, 'order': int(order_try), 'cond_2': cond,
             'poly_basis': 'cheb_lnlambda', 'axis': axis, 'n_clip': n_clip,
             'side_idx': np.asarray(side_idx, dtype=int),
@@ -294,7 +229,7 @@ def baseline_fit(lam, flux, sigma, side_idx, region_idx, order=3):
             'cov': cov_side, 'cov_reason': cov_side_reason}
 
 
-# ─── 3. 轮廓（F-37/F-70：u=lnλ 空间、峰归一；FWHM 只给观测宽度） ──────────
+# 3. The profile (F-37/F-70: u=lnλ space, peak-normalized; FWHM gives only the observed width)
 
 def _shape_gauss(u, u0, w):
     return np.exp(-0.5 * ((u - u0) / w) ** 2)
@@ -304,16 +239,15 @@ def _shape_lorentz(u, u0, w):
     return 1.0 / (1.0 + ((u - u0) / w) ** 2)
 
 
-# ─── P3b · voigt（F-39/F-40：scipy.special 实现，禁 VoigtFit 本体） ─────────
-# F-40 只禁 VoigtFit 本体集成（其 numpy<2 冲突与强制分辨率输入），不禁
-# scipy.special.voigt_profile——scipy 是既有依赖（零新增，ST-6/ST-14）。
-# 峰归一口径与 gauss/lorentz 同（峰高 1），使 (A,u0) 的语义三族一致；u=lnλ 空间
-# 解出后乘 λ 换回 Å（F-70）。宽度参数：w=σ_u（高斯分量）、g=γ_u（洛伦兹分量的
-# 半高半宽），θ 每成分 4 参（_NPAR_OF）。
+# P3b · voigt (F-39/F-40: the scipy.special implementation; the VoigtFit package itself is forbidden)
+# F-40 only forbids integrating the VoigtFit package itself (its numpy<2 conflict and mandatory resolution input), not
+# scipy.special.voigt_profile — scipy is an existing dependency (zero new, ST-6/ST-14).
+# The peak-normalization convention matches gauss/lorentz (peak height 1), making (A,u0)'s semantics consistent across the three families; after solving in u=lnλ space,
+# multiply by λ to convert back to Å (F-70). Width parameters: w=σ_u (the Gaussian component), g=γ_u (the Lorentz component's
+# HWHM), with θ carrying 4 parameters per component (_NPAR_OF).
 
 def _voigt_profile(x, sigma, gamma):
-    """峰归一 Voigt 轮廓 V(x;σ,γ)/V(0;σ,γ)（scipy.special.voigt_profile 是单位
-    面积的 Voigt，除以线心值即峰归一）。纯函数；σ、γ 同量纲（这里 u=lnλ）。"""
+    'Peak-normalized Voigt profile V(x;σ,γ)/V(0;σ,γ) (scipy.special.voigt_profile is a unit-area Voigt; dividing by the line-center value peak-normalizes it). Pure function; σ and γ share dimensions (here u=lnλ).'
     x = np.asarray(x, dtype=float)
     v = scipy.special.voigt_profile(x, float(sigma), float(gamma))
     v0 = scipy.special.voigt_profile(0.0, float(sigma), float(gamma))
@@ -324,9 +258,9 @@ def _shape_voigt(u, u0, w, g):
     return _voigt_profile(np.asarray(u, dtype=float) - float(u0), w, g)
 
 
-# Olivero & Longbothum 近似：FWHM ≈ 0.5346·fL + √(0.2166·fL² + fG²)
-# （fL=2γ、fG=2.3548σ；精度 ~0.02%，数值性质由单测对 _voigt_profile 的
-# 数值半高全宽逐点核对，不作为文献值外推——近似式属就地可导出的数值代数）。
+# The Olivero & Longbothum approximation: FWHM ≈ 0.5346·fL + √(0.2166·fL² + fG²)
+# (fL=2γ, fG=2.3548σ; accuracy ~0.02%, with the numerical property checked point by point against _voigt_profile's
+# numerical FWHM by unit tests — never extrapolated as a literature value; the approximation is in-place derivable numerical algebra).
 _OL_A, _OL_B = 0.5346, 0.2166
 
 
@@ -336,7 +270,7 @@ def _voigt_fwhm_u(w, g):
 
 
 def _voigt_fwhm_u_grad(w, g):
-    """∂FWHM_u/∂w、∂FWHM_u/∂g（O-L 式解析；∂/∂u0=0 由调用方处理）。"""
+    '∂FWHM_u/∂w, ∂FWHM_u/∂g (the O-L analytic form; ∂/∂u0=0 is handled by the caller).'
     fL, fG = 2.0 * float(g), _FWHM_U_GAUSS * float(w)
     root = math.sqrt(_OL_B * fL * fL + fG * fG)
     return _FWHM_U_GAUSS * fG / root, \
@@ -344,9 +278,7 @@ def _voigt_fwhm_u_grad(w, g):
 
 
 def _profile_fn(profile):
-    """返回 (shape_fn, FWHM_u 倍数)：gauss FWHM_u=2.3548σ_u、lorentz=2γ（F-70）。
-    voigt 的 FWHM_u 依赖 (w,g) 两个参数，不是常数倍数 ⇒ 返回 mult=None，
-    调用方（measure_line）走 _voigt_fwhm_u 分支。"""
+    'Returns (shape_fn, a multiple of FWHM_u): gauss FWHM_u=2.3548σ_u, lorentz=2γ (F-70). The voigt FWHM_u depends on both (w,g) and is not a constant multiple ⇒ returns mult=None, and the caller (measure_line) takes the _voigt_fwhm_u branch.'
     if profile == 'lorentz':
         return _shape_lorentz, 2.0
     if profile == 'voigt':
@@ -355,10 +287,7 @@ def _profile_fn(profile):
 
 
 def _ew_analytic_gauss(u0, w, axis):
-    """高斯线在 λ 空间的解析积分核 ∫shape·dλ（T-19 闭式对照件）：
-    换元 v=u−u0、dλ=λ(u)du=λ0·(b/2)·e^{kv}dv（k=b/2）⇒
-    ∫exp[−v²/2w²]·e^{kv}dv = √(2π)·w·exp(k²w²/2)（配方法；峰移 k·w²，
-    宽度仍是归一域的 w）。返回 λ0·(b/2)·√(2π)·w·exp((k·w)²/2)。"""
+    "The analytic λ-space integral kernel of a Gaussian line, ∫shape·dλ (the closed-form cross-check of T-19): substitute v=u−u0, dλ=λ(u)du=λ0·(b/2)·e^{kv}dv (k=b/2) ⇒ ∫exp[−v²/2w²]·e^{kv}dv = √(2π)·w·exp(k²w²/2) (completing the square; the peak shifts by k·w², the width is still the normalized domain's w). Returns λ0·(b/2)·√(2π)·w·exp((k·w)²/2)."
     a, b = axis
     lam0 = math.exp(a + (float(u0) + 1.0) * b / 2.0)
     k = b / 2.0
@@ -366,10 +295,10 @@ def _ew_analytic_gauss(u0, w, axis):
         * math.exp((k * float(w)) ** 2 / 2.0)
 
 
-# ─── 4. 联合拟合（F-91/F-93：基线系数 + 线参数同一个 θ，F-96⑥） ───────────
+# 4. The joint fit (F-91/F-93: baseline coefficients + line parameters in one θ, F-96⑥)
 
 def _seed_line(resid_u, u, du):
-    """从基线扣除后的残差给线参数初值（峰位/半高全宽），只产出 x0（F-91⑤）。"""
+    'Initial line parameters (peak position/FWHM) from the baseline-subtracted residual; only produces x0 (F-91⑤).'
     k = int(np.argmax(resid_u))
     a0 = float(resid_u[k])
     half = a0 / 2.0
@@ -379,22 +308,20 @@ def _seed_line(resid_u, u, du):
     r = k
     while r < resid_u.size - 1 and resid_u[r] > half:
         r += 1
-    fwhm = max(float(u[r] - u[l]) * 0.5, 2.0 * du)    # 归一域半高全宽（下限兜底）
-    return a0, float(u[k]), max(fwhm / 2.0, du / 4.0)   # γ 或 σ_u 档初值
+    fwhm = max(float(u[r] - u[l]) * 0.5, 2.0 * du)    # The normalized-domain FWHM (a lower-bound backstop)
+    return a0, float(u[k]), max(fwhm / 2.0, du / 4.0)   # The γ or σ_u tier's initial value
 
 
 def _bounds_and_x0(win, base, lam, flux, sigma, idx_fit, profile, axis):
-    """θ 布局：基线系数在前、线参数 (A,u0,w[,g])×n_comp 在后（F-96⑥ 同一 θ；
-    voigt 每成分多一个 γ_u=g，_NPAR_OF）。返回 (x0, (lb,ub), names, shape_fn,
-    fwhm_mult)。"""
+    'θ layout: baseline coefficients first, then line parameters (A,u0,w[,g])×n_comp (the same θ as F-96⑥; voigt adds one γ_u=g per component, _NPAR_OF). Returns (x0, (lb,ub), names, shape_fn, fwhm_mult).'
     shape_fn, mult = _profile_fn(profile)
     n_par = _NPAR_OF[profile]
     u = _u_of(lam[idx_fit], axis)
     f, sg = flux[idx_fit], sigma[idx_fit]
     coef0 = list(base['coef'])
     bl, bu = [], []
-    # 基线系数给有限宽盒（初值 ±max(10·|c|,10)）：F-91 的事后最优性探针需要
-    # 有限 span 才能定义可行方向；盒宽远超任何合理基线变动，不构成实质约束。
+    # Baseline coefficients get finite-width boxes (initial value ± max(10·|c|,10)): F-91's post-hoc optimality probe needs a finite
+    # span to define feasible directions; the box width far exceeds any reasonable baseline variation and is no substantive constraint.
     for c in coef0:
         w_c = max(10.0 * abs(float(c)), 10.0)
         bl.append(float(c) - w_c)
@@ -410,7 +337,7 @@ def _bounds_and_x0(win, base, lam, flux, sigma, idx_fit, profile, axis):
         with np.errstate(divide='ignore', invalid='ignore'):
             resid = np.where(np.isfinite(1.0 - f / C_fit), 1.0 - f / C_fit, 0.0)
     comps = [int(np.argmax(resid))]
-    if profile == 'gauss2':                           # 第二成分：次峰（间隔≥3px）
+    if profile == 'gauss2':                           # The second component: a secondary peak (spacing ≥3px)
         r = resid.copy()
         k1 = comps[0]
         r[max(0, k1 - 3):k1 + 4] = -np.inf
@@ -424,22 +351,21 @@ def _bounds_and_x0(win, base, lam, flux, sigma, idx_fit, profile, axis):
             u0 = float(u[k])
         a0 = max(abs(a0), 1e-12)
         hi_a = (max(3.0 * float(np.nanmax(np.abs(f))), 10.0 * a0)
-                if win['line_kind'] == 'emission' else 1.0)   # 吸收 0≤r≤1（F-66）
+                if win['line_kind'] == 'emission' else 1.0)   # Absorption 0≤r≤1 (F-66)
         bl += [0.0, u_lo, du / 4.0]
         bu += [hi_a, u_hi, span]
         names += ['A%d' % m, 'u0%d' % m, 'w%d' % m]
         coef0 += [a0, u0, w0]
-        if n_par == 4:                                # voigt：γ_u（洛伦兹分量）
+        if n_par == 4:                                # voigt: γ_u (the Lorentz component)
             bl.append(du / 8.0)
             bu.append(span)
             names.append('g%d' % m)
-            coef0.append(0.5 * w0)                    # 初值：洛伦兹分量取 σ 半值
+            coef0.append(0.5 * w0)                    # Initial value: the Lorentz component takes σ's half value
     return np.array(coef0), (np.array(bl), np.array(bu)), names, shape_fn, mult
 
 
 def _model(theta, base, u, win, shape_fn, n_comp, n_par=3):
-    """发射加性 C+L（L≥0）/吸收乘性 C·[1−r]（0≤r≤1，F-66 边界进盒约束）。
-    n_par：每成分线参数个数（voigt=4 含 γ_u，其余 3，_NPAR_OF）。"""
+    'Emission additive C+L (L≥0) / absorption multiplicative C·[1−r] (0≤r≤1, F-66 bounds as box constraints). n_par: the number of line parameters per component (voigt=4 including γ_u, the rest 3, _NPAR_OF).'
     nc = base['order'] + 1
     C = _cheb_design(u, base['order']) @ np.asarray(theta[:nc], dtype=float)
     prof = np.zeros_like(C)
@@ -458,8 +384,7 @@ def _model(theta, base, u, win, shape_fn, n_comp, n_par=3):
 
 def _fit_joint(lam, flux, sigma, idx_fit, base, x0, bounds, win, shape_fn,
                n_comp, axis, L, n_par=3):
-    """least_squares trf 单引擎（F-91①）：白化残差上收敛；超限续跑至多 2 轮、
-    只接受 cost 不升的解（与 continuum.fit_spectrum 同一迭代续跑纪律）。"""
+    'The least_squares trf single engine (F-91①): converges on the whitened residual; on exceeding the limit, continues for at most 2 more rounds and accepts only solutions whose cost does not rise (the same iteration-continuation discipline as continuum.fit_spectrum).'
     f, sg = flux[idx_fit], sigma[idx_fit]
     u = _u_of(lam[idx_fit], axis)
 
@@ -469,9 +394,9 @@ def _fit_joint(lam, flux, sigma, idx_fit, base, x0, bounds, win, shape_fn,
 
     lb, ub = bounds
     span = np.where(np.isfinite(ub) & np.isfinite(lb), ub - lb, 1.0)
-    # margin 只防 trf 要求 x0 严格内点：基线与线参数在 _bounds_and_x0 里全是
-    # 有限盒（基线 coef ±max(10|c|,10)、线参数物理盒），1e-9 的相对缩进不构成
-    # 实质约束（旧注「无界 coef 侧 margin=0」已过时——coef 无界形态已废止）。
+    # margin only guards trf's requirement that x0 be strictly interior: baseline and line parameters are all finite boxes in _bounds_and_x0
+    # (baseline coef ± max(10|c|,10), line parameters' physical boxes), so a 1e-9 relative inset is no substantive constraint
+    # (the old note "unbounded coef side margin=0" is obsolete — the unbounded coef form has been retired).
     margin = 1e-9 * span
     best = least_squares(fun, np.clip(x0, lb + margin, ub - margin),
                          bounds=(lb, ub), method='trf', x_scale='jac',
@@ -497,7 +422,7 @@ def _fit_joint(lam, flux, sigma, idx_fit, base, x0, bounds, win, shape_fn,
     return best, fun, nfev, optimality
 
 
-# ─── 5. EW/线流量闭式误差（F-41 两项 + F-96 三键分解） ────────────────────
+# 5. The EW/line-flux closed-form errors (F-41's two terms + F-96's three-key decomposition)
 
 def _grad(lam):
     lam = np.asarray(lam, dtype=float)
@@ -509,37 +434,28 @@ def _grad(lam):
 
 
 def _ew_terms(win, lam, flux, sigma, base, dlam):
-    """F-41 闭式两项 + F-96③ 窗口因子（W = Σ(F/C−1)Δλ，λ 空间、Jacobian 显式
-    在 dλ 数组上；禁把 u 空间面积当 EW，F-70）。
-
-    photon：Σ Δλᵢ²(σᵢ/Cᵢ)²（F-41 第一项，计数噪声）。
-    continuum：F-41 第二项的联合协方差正确算法（F-96②）——G_c=∂W/∂coef 经
-    基线块 Σ_cc 传播（含非对角；「基线系数各自有误差」的逐像素项在求和下合
-    并，相关结构不丢）。
-    continuum_coherent：整体平移极限 |Δλ−W|·δC/C（F-96③，∫(F/C)dλ=Δλ−W 就地
-    一行可导；δC/C 取线心处基线安置的相对不确定度）。
-    """
+    'F-41\'s closed-form two terms + F-96③\'s window factor (W = Σ(F/C−1)Δλ, in λ space with the Jacobian explicit on the dλ array; treating the u-space area as the EW is forbidden, F-70). photon: Σ Δλᵢ²(σᵢ/Cᵢ)² (F-41\'s first term, counting noise). continuum: the joint-covariance-correct algorithm for F-41\'s second term (F-96②) — G_c=∂W/∂coef propagates through the baseline block Σ_cc (including off-diagonals; the per-pixel terms of "each baseline coefficient has its own error" merge under the summation, and the correlation structure is not lost). continuum_coherent: the global-shift limit |Δλ−W|·δC/C (F-96③, derivable in one line from ∫(F/C)dλ=Δλ−W; δC/C takes the relative uncertainty of the baseline placement at the line center).'
     nc = base['order'] + 1
     widx = np.flatnonzero(_window_mask(lam, win))
     lw, fw, sgw = lam[widx], flux[widx], sigma[widx]
     uw = _u_of(lw, base['axis'])
     Mw = _cheb_design(uw, base['order'])
-    Cw = Mw @ np.asarray(base['coef'], dtype=float)   # F-36 侧带基线（两步口径）
+    Cw = Mw @ np.asarray(base['coef'], dtype=float)   # F-36's sideband baseline (the two-step convention)
     dl = dlam[widx]
     with np.errstate(divide='ignore', invalid='ignore'):
-        W = float(np.sum((fw / Cw - 1.0) * dl))       # 有符号 W_signed（F-67）
+        W = float(np.sum((fw / Cw - 1.0) * dl))       # The signed W_signed (F-67)
         photon2 = float(np.sum((dl * sgw / Cw) ** 2))
-        G = -(dl * fw / Cw ** 2) @ Mw                 # ∂W/∂coef（连续谱项）
+        G = -(dl * fw / Cw ** 2) @ Mw                 # ∂W/∂coef (the continuum term)
     dl_tot = float(lw[-1] - lw[0])
-    scc = base.get('cov')                             # 侧带安置协方差（F-96⑥ 括号支）
+    scc = base.get('cov')                             # The sideband placement covariance (F-96⑥'s parenthetical branch)
     if scc is not None:
         cont = math.sqrt(max(float(G @ scc @ G), 0.0))
         u_c = 0.5 * (float(uw[0]) + float(uw[-1]))
         g_c = _cheb_design(np.array([u_c]), base['order'])[0]
         C_c = float(g_c @ np.asarray(base['coef'], dtype=float))
         s_c = math.sqrt(max(float(g_c @ scc @ g_c), 0.0))
-        # 窗口因子：δW = −(δC/C)·∫(F/C)dλ = −(Δλ+W_signed)·δC/C（发射 ∫F/C=
-        # Δλ+|W|、吸收 = Δλ−|W|；F-96③ 的「Δλ−W」按其 |W| 口径即此式）
+        # The window factor: δW = −(δC/C)·∫(F/C)dλ = −(Δλ+W_signed)·δC/C (emission ∫F/C
+        # = Δλ+|W|, absorption = Δλ−|W|; F-96③'s "Δλ−W" is this formula under its |W| convention)
         coherent = abs(dl_tot + W) * s_c / abs(C_c) if C_c != 0 else None
     else:
         cont, coherent = None, None
@@ -550,13 +466,13 @@ def _ew_terms(win, lam, flux, sigma, base, dlam):
 
 
 def _flux_terms(win, lam, flux, sigma, base, dlam):
-    """发射线 line_flux = Σ(F−C)Δλ（加性基线，§3.9.1）及同构三项分解。"""
+    'Emission line_flux = Σ(F−C)Δλ (additive baseline, §3.9.1) and the isomorphic three-term decomposition.'
     nc = base['order'] + 1
     widx = np.flatnonzero(_window_mask(lam, win))
     lw, fw, sgw = lam[widx], flux[widx], sigma[widx]
     uw = _u_of(lw, base['axis'])
     Mw = _cheb_design(uw, base['order'])
-    Cw = Mw @ np.asarray(base['coef'], dtype=float)   # F-36 侧带基线（同口径）
+    Cw = Mw @ np.asarray(base['coef'], dtype=float)   # F-36's sideband baseline (the same convention)
     dl = dlam[widx]
     S = float(np.sum((fw - Cw) * dl))
     photon = math.sqrt(max(float(np.sum((dl * sgw) ** 2)), 0.0))
@@ -567,7 +483,7 @@ def _flux_terms(win, lam, flux, sigma, base, dlam):
         u_c = 0.5 * (float(uw[0]) + float(uw[-1]))
         g_c = _cheb_design(np.array([u_c]), base['order'])[0]
         s_c = math.sqrt(max(float(g_c @ scc @ g_c), 0.0))
-        coherent = float(lw[-1] - lw[0]) * s_c        # 加性：Δλ·δC
+        coherent = float(lw[-1] - lw[0]) * s_c        # Additive: Δλ·δC
     else:
         cont, coherent = None, None
     return {'line_flux': S, 'photon': photon, 'continuum': cont,
@@ -575,7 +491,7 @@ def _flux_terms(win, lam, flux, sigma, base, dlam):
 
 
 def _depth_of(theta, base, shape_fn, n_comp, n_par=3):
-    """吸收线 depth = 第一成分线心处的 r（模型比值量；§3.9.1 depth=1−F/C）。"""
+    "Absorption depth = the r at the first component's line center (a model-ratio quantity; §3.9.1 depth=1−F/C)."
     nc = base['order'] + 1
     u01 = float(theta[nc + 1])
     r = 0.0
@@ -592,21 +508,11 @@ def _depth_of(theta, base, shape_fn, n_comp, n_par=3):
 
 
 def _depth_grad(theta, base, shape_fn, n_comp, n_par=3):
-    """∂depth/∂θ。gauss/lorentz 解析（shape 对 A/u0/w 就地可导，F-95①）；
-    voigt 的 ∂V/∂(u0,w,g) 无简单闭式 ⇒ F-95① 明文允许有限差分（中心差分，
-    步长 C_FD_REL·|θ|），调用方回显 depth_err_delta='fd'。
-
-    死代码声明（P2 评审）：depth 在第一成分线心取值，n_comp=1（gauss1/lorentz
-    的唯一可达形态）时 u01≡u0 ⇒ x≡0 ⇒ 交叉项 g[u0]/g[w] 恒为 0——交叉项仅
-    为 gauss2-吸收（n_comp=2）的一般性保留。gauss 与 lorentz 的导数式不同
-    （原实现把高斯式误用于洛伦兹，x≡0 下数值无差故未暴露，此处一并修正）：
-      gauss   ∂s/∂u0 = s·x/w、    ∂s/∂w = s·x²/w
-      lorentz ∂s/∂u0 = 2·s²·x/w、 ∂s/∂w = 2·s²·x²/w（s=1/(1+x²) 就地可导）
-    """
+    "∂depth/∂θ. gauss/lorentz analytic (the shape is in-place differentiable in A/u0/w, F-95①); voigt's ∂V/∂(u0,w,g) has no simple closed form ⇒ F-95① explicitly allows finite differences (central differences, step C_FD_REL·|θ|), with the caller echoing depth_err_delta='fd'. The dead-code declaration (the P2 review): depth is evaluated at the first component's line center; with n_comp=1 (gauss1/lorentz's only reachable form), u01≡u0 ⇒ x≡0 ⇒ the cross terms g[u0]/g[w] are identically 0 — the cross terms are kept only for gauss2-absorption's (n_comp=2) generality. The gauss and lorentz derivatives differ (the original implementation misapplied the Gaussian form to Lorentz; numerically indistinguishable at x≡0 so never exposed; fixed here together): gauss ∂s/∂u0 = s·x/w, ∂s/∂w = s·x²/w; lorentz ∂s/∂u0 = 2·s²·x/w, ∂s/∂w = 2·s²·x²/w (with s=1/(1+x²) derivable in place)."
     g = np.zeros(np.asarray(theta).size)
     nc = base['order'] + 1
     u01 = float(theta[nc + 1])
-    if n_par == 4:                                    # voigt：F-95① fd 支
+    if n_par == 4:                                    # voigt: F-95①' fd branch
         from .constants import C_FD_REL
         for k in range(nc, theta.size):
             d = C_FD_REL * max(abs(float(theta[k])), 1e-12)
@@ -635,7 +541,7 @@ def _depth_grad(theta, base, shape_fn, n_comp, n_par=3):
 
 
 def _closed_vs_boot(closed, boot_lo, boot_hi):
-    """F-96⑦/T-65：闭式 vs 自助相差 > 2× ⇒ 触发文案（两值由调用方并排回显）。"""
+    'F-96⑦/T-65: closed-form vs bootstrap differing by > 2× ⇒ the trigger wording (both values are echoed side by side by the caller).'
     if closed is None or boot_lo is None or boot_hi is None:
         return None
     boot = 0.5 * (float(boot_hi) - float(boot_lo))
@@ -643,31 +549,29 @@ def _closed_vs_boot(closed, boot_lo, boot_hi):
         return None
     ratio = max(closed, boot) / min(closed, boot)
     if ratio > 2.0:
-        return ('闭式 σ_W=%.4g 与自助分位半宽 %.4g 相差 %.1f×（>2×，F-96⑦）：'
-                '两个都列，误差不可按单一 1σ 解读（CA-44⑥）'
+        return ('The closed-form σ_W=%.4g and the bootstrap-quantile half-width %.4g differ by %.1f× (>2×, F-96⑦): both are listed; the uncertainties cannot be interpreted as a single 1σ (CA-44⑥)'
                 % (closed, boot, ratio))
     return None
 
 
-# ─── 6. 自助对照（F-95②：白化残差参数化重抽 + 重拟合） ────────────────────
+# 6. The bootstrap cross-check (F-95②: parameterized resampling of whitened residuals + refitting)
 
 def _bootstrap(win, lam, flux, sigma, idx_fit, base, theta, shape_fn, n_comp,
                axis, L, n_boot, seed, bounds, n_par=3):
-    """参数化自助：flux* = m(θ̂) + σ·(L·ε*)，单起点重拟（初值 θ̂，F-91 同一引擎
-    形态与同一盒），逐次重算 |W_signed|/line_flux/depth。返回分位数输入数组。"""
+    'Parameterized bootstrap: flux* = m(θ̂) + σ·(L·ε*), single-start refits (initial value θ̂, the same engine form and box as F-91), recomputing |W_signed|/line_flux/depth each time. Returns the array of quantile inputs.'
     f, sg = flux[idx_fit], sigma[idx_fit]
     u = _u_of(lam[idx_fit], axis)
     m_hat = _model(theta, base, u, win, shape_fn, n_comp, n_par)
-    lb, ub = bounds                                    # 与主拟合同盒（F-91②）
+    lb, ub = bounds                                    # The same box as the main fit (F-91②)
     dlam = _grad(lam)
     rng = np.random.Generator(np.random.PCG64(int(seed)))
     span = np.where(np.isfinite(ub) & np.isfinite(lb), ub - lb, 1.0)
     margin = 1e-9 * span
     side_idx = np.asarray(base['side_idx'], dtype=int)
-    side_loc = np.searchsorted(idx_fit, side_idx)     # 全长索引 → 拟合区内局部
-    # 复用主基线 σ-裁剪的 active 集（P2 评审，与闭式同轴）：闭式 base['coef']
-    # 是在 active 行上解出的，自助复本若用全侧带点重解，两法对照（F-96⑦）会
-    # 混入「活动集不同」的口径差。active 缺失（外来 base）⇒ 退回全点。
+    side_loc = np.searchsorted(idx_fit, side_idx)     # Full-length indices → local within the fitting region
+    # Reuse the main baseline's σ-clipping active set (the P2 review, coaxial with the closed form): the closed form's base['coef']
+    # was solved on the active rows; if the bootstrap replica re-solved with all sideband points, the two-method comparison (F-96⑦) would
+    # mix in an "active set differs" convention gap. When active is missing (a foreign base) ⇒ fall back to all points.
     act = np.asarray(base.get('active',
                               np.ones(side_idx.size, dtype=bool)), dtype=bool)
     M_side = _cheb_design(_u_of(lam[side_idx], axis), base['order']) \
@@ -677,10 +581,10 @@ def _bootstrap(win, lam, flux, sigma, idx_fit, base, theta, shape_fn, n_comp,
         eps = rng.standard_normal(idx_fit.size)
         fstar = m_hat + sg * (L @ eps if L is not None else eps)
         fstar_full = np.asarray(flux, dtype=float).copy()
-        fstar_full[idx_fit] = fstar                   # 复本铺回全长再取窗
-        # 复本内两步口径（F-36）：W*/line_flux* 用复本侧带重拟的基线（与闭式
-        # 同一估计量同一 active 集，F-96⑦ 的两法对照才同轴）；depth* 用联合
-        # 重拟（比值量）。
+        fstar_full[idx_fit] = fstar                   # The replica is laid back to full length before taking the window
+        # The replica's two-step convention (F-36): W*/line_flux* use the baseline refit from the replica's sideband (the same estimator and
+        # active set as the closed form, so F-96⑦'s two-method comparison stays coaxial); depth* uses the joint
+        # refit (a ratio quantity).
         coef_star, *_ = np.linalg.lstsq(
             M_side[act], fstar[side_loc[act]] / sigma[side_idx[act]],
             rcond=None)
@@ -702,12 +606,10 @@ def _bootstrap(win, lam, flux, sigma, idx_fit, base, theta, shape_fn, n_comp,
             'depth': np.array(d_out), 'n_used': len(w_out)}
 
 
-# ─── 7. snr_res（F-68：每分辨率元信噪，非逐像素、非线峰） ─────────────────
+# 7. snr_res (F-68: per-resolution-element S/N, not per-pixel, not the line peak)
 
 def snr_res(win, lam, sigma, base, r_resolution=None):
-    """SNR_res = C / (σ_C,pix/√n_pix_per_res)。分辨率元宽取仪器 FWHM（无 R 时
-    按 C_DLAM_OVER_FWHM_MAX 的等效值 ⇒ n_pix_per_res=C_DLAM_OVER_FWHM_MAX）；
-    σ_C,pix = 线窗内逐像素连续谱噪声（§3.5 的 σ 列）中位数。回显 snr_def。"""
+    'SNR_res = C / (σ_C,pix/√n_pix_per_res). The resolution-element width takes the instrument FWHM (without R, the C_DLAM_OVER_FWHM_MAX equivalent ⇒ n_pix_per_res=C_DLAM_OVER_FWHM_MAX); σ_C,pix = the median of the per-pixel continuum noise within the line window (the σ column of §3.5). Echoes snr_def.'
     widx = np.flatnonzero(_window_mask(lam, win))
     sg_c = float(np.median(np.asarray(sigma, dtype=float)[widx]))
     u_w = _u_of(lam[widx], base['axis'])
@@ -725,44 +627,29 @@ def snr_res(win, lam, sigma, base, r_resolution=None):
             'C_continuum': C, 'sigma_c_pix': sg_c}
 
 
-# ─── 7b. 天光发射线联合线性扣除（F-86，U-31='subtract' 的实现路径；P3c） ────
+# 7b. The sky-emission-line joint linear subtraction (F-86, U-31='subtract''s implementation path; P3c)
 
 def sky_subtract(lam, flux, sigma, win):
-    """F-86：把线窗内命中的天光发射段（C_MASK_EMIS_TABLE，[O I] 气辉三线）的
-    轮廓当作已知形状，以 C_SKY_SIDE 侧带定局部连续谱，连续谱基 + 各天光线幅值
-    在**同一次**加权线性最小二乘内一起解（「网格 × 线性闭式 LS」范式同 R-7：
-    形状参数（峰位/FWHM）由该谱的天光线残差实测钉死——与 F-69 的
-    sky_emission_fwhm「用同一条谱的天光发射线实测宽度」同一口径，只有幅值进
-    线性解；线性层 lstsq(SVD)，禁正规方程，F-62②），扣完再进线积分。
-
-    线区残差 RMS 未降到扣除前的 C_SKY_RESID_FLOOR 倍以下 ⇒ 自动退回 mask
-    （win 原样返回）+ reverted=True，调用方挂 CA-37（不得给出「扣过了」的假象）。
-    大气吸收带段不在本通路（永远 mask，F-72①）；F-72③ 的线心落带拒绝在
-    select_window 已先行生效，不受本函数影响；禁止用扣除结果反推源的线流量
-    （扣除后的 flux 只服务本条线的测量通路，not_in_budget[] 计入
-    sky_subtraction，F-58/F-72②）。
-
-    返回 (flux_new, win_new, info)；输入数组不被修改（RO 纪律）。"""
+    'F-86: treat the profile of the sky-emission segments hit within the line window (C_MASK_EMIS_TABLE, the three [O I] airglow lines) as known shapes, set the local continuum from the C_SKY_SIDE sidebands, and solve the continuum base + each sky line\'s amplitude together **in one** weighted linear least squares (the "grid × closed-form linear LS" paradigm, same as R-7: the shape parameters (peak/FWHM) are pinned by that spectrum\'s sky-line residuals measured — the same convention as F-69\'s sky_emission_fwhm "measuring the width from the same spectrum\'s sky emission lines"; only the amplitudes enter the linear solve; the linear layer lstsq(SVD), normal equations forbidden, F-62②), then subtract before the line integration. When the line region\'s residual RMS fails to drop below C_SKY_RESID_FLOOR times the pre-subtraction value ⇒ automatically fall back to the mask (win returned as-is) + reverted=True, with the caller raising CA-37 (never giving the illusion of "having subtracted"). Atmospheric absorption band segments are not on this path (always masked, F-72①); F-72③\' line-center-in-band refusal already took effect earlier in select_window and is unaffected by this function; using the subtraction result to back-derive the source\'s line flux is forbidden (the post-subtraction flux serves only this line\'s measurement pathway, with sky_subtraction counted into not_in_budget[], F-58/F-72②). Returns (flux_new, win_new, info); the input arrays are never modified (the RO discipline).'
     lam = np.asarray(lam, dtype=float)
     flux = np.asarray(flux, dtype=float)
     sigma = np.asarray(sigma, dtype=float)
-    emis_segs = [s for s in win['excluded'] if '天光发射' in s['reason']]
+    emis_segs = [s for s in win['excluded'] if 'sky emission' in s['reason']]
     info = {'attempted': True, 'sky_subtracted': False, 'reverted': False,
             'n_sky_lines': 0, 'rms_before': None, 'rms_after': None,
             'rms_ratio': None, 'sky_lines': [], 'note': None}
     if not emis_segs:
         info['reverted'] = True
-        info['note'] = ('线窗内无天光发射段命中：无扣除对象，退回 mask'
-                        '（F-86/CA-37）')
+        info['note'] = ('No sky-emission segment hit within the line window: nothing to subtract; fall back to mask (F-86/CA-37)')
         return flux, win, info
     lo_e, hi_e = win['lo'] - C_SKY_SIDE, win['hi'] + C_SKY_SIDE
     mE = np.isfinite(lam) & np.isfinite(flux) & (lam >= lo_e) & (lam <= hi_e)
-    # 大气吸收带内的像素不得进设计矩阵（telluric 吸收会污染局部连续谱，F-72①）
+    # Pixels inside atmospheric absorption bands must not enter the design matrix (telluric absorption would contaminate the local continuum, F-72①)
     for a, b, _n in _segs_in(lo_e, hi_e, C_MASK_ABS_TABLE):
         mE &= ~((lam >= a) & (lam <= b))
     if int(np.count_nonzero(mE)) < 12:
         info['reverted'] = True
-        info['note'] = '扩展区可用像素不足，无法定局部连续谱，退回 mask'
+        info['note'] = 'Too few usable pixels in the extension region to determine the local continuum; fall back to mask'
         return flux, win, info
     lamE, fE, sE = lam[mE], flux[mE], sigma[mE]
     in_any = np.zeros(mE.sum(), dtype=bool)
@@ -771,9 +658,9 @@ def sky_subtract(lam, flux, sigma, win):
     out_any = ~in_any
     if int(np.count_nonzero(out_any)) < 6:
         info['reverted'] = True
-        info['note'] = '侧带无可用像素，无法定局部连续谱，退回 mask'
+        info['note'] = 'No usable pixels in the side band to determine the local continuum; fall back to mask'
         return flux, win, info
-    # 粗连续谱：侧带像素的线性最小二乘（初定峰用）；σ 裁剪防天光线翼泄漏
+    # The coarse continuum: the sideband pixels' linear least squares (for the initial peaks); σ clipping guards against sky-line wing leakage
     keep = out_any.copy()
     for _ in range(2):
         M = np.column_stack([np.ones(int(np.count_nonzero(keep))),
@@ -790,21 +677,21 @@ def sky_subtract(lam, flux, sigma, win):
         if not bool(np.any(newly)):
             break
         keep &= ~newly
-    # 候选天光线（实现裁量，docs/TECHNICAL.md 登记）：锚在 C_MASK_EMIS_TABLE 的
-    # **名义中心**（表行中点，[O I] 三线位置已知）±3 Å 内从数据细化——不做全域
-    # 自由峰检索，否则科学线自身的峰会被误当天光线吸进扣除模型（禁用扣除结果
-    # 反推源的线流量，F-86 末句）。与科学线心 <5 Å 的天光线跳过（源/天光同位
-    # 不可分，该段保守保留 mask）。每峰实测 FWHM（半高交点，与 F-69 的
-    # sky_emission_fwhm 同口径）；无显著峰（>4σ）的段不扣除、保留 mask。
+    # Candidate sky lines (implementation discretion, registered in docs/TECHNICAL.md): anchored at C_MASK_EMIS_TABLE's
+    # nominal centers **(the table rows' midpoints; the three [O I] positions are known) refined within ±3 Å from the data — no all-domain
+    # free-peak search, otherwise the science lines' own peaks would be mistaken for sky lines and absorbed into the subtraction model (using the
+    # subtraction result to back-derive the source's line flux is forbidden, F-86's final sentence). Sky lines within <5 Å of a science line center are skipped (source/sky co-located
+    # are inseparable; that segment conservatively keeps its mask). Each peak's FWHM is measured (half-maximum crossings, the same convention as F-69's
+    # sky_emission_fwhm); segments without a significant peak (>4σ) are not subtracted and keep their mask.
     sig_n = max(C_MAD_SCALE * float(np.median(
         np.abs(r_all[out_any] - float(np.median(r_all[out_any]))))), 1e-30)
     d_lam = float(np.median(np.abs(np.diff(lamE))))
     shapes, segs_hit, segs_kept = [], [], []
     for a, b, name in _segs_in(lo_e, hi_e, C_MASK_EMIS_TABLE):
         cen0 = 0.5 * (a + b)
-        seg_d = {'lo': a, 'hi': b, 'reason': '因天光发射排除：%s' % name}
+        seg_d = {'lo': a, 'hi': b, 'reason': 'Excluded due to sky emission: %s' % name}
         if abs(cen0 - win['center']) < 5.0:
-            segs_kept.append(seg_d)                   # 源/天光同位，保守 mask
+            segs_kept.append(seg_d)                   # Source/sky co-located; a conservative mask
             continue
         m_c = (lamE >= cen0 - 3.0) & (lamE <= cen0 + 3.0)
         if int(np.count_nonzero(m_c)) < 5:
@@ -813,7 +700,7 @@ def sky_subtract(lam, flux, sigma, win):
         jj = np.flatnonzero(m_c)
         j = int(jj[np.argmax(r_all[jj])])
         if r_all[j] < 4.0 * sig_n or r_all[j] < r_all[j - 1]                 or r_all[j] < r_all[j + 1]:
-            segs_kept.append(seg_d)                   # 无显著峰：保留 mask
+            segs_kept.append(seg_d)                   # No significant peak: keep the mask
             continue
         den = r_all[j - 1] - 2.0 * r_all[j] + r_all[j + 1]
         frac = 0.5 * (r_all[j - 1] - r_all[j + 1]) / den if den < -1e-30 else 0.0
@@ -831,8 +718,7 @@ def sky_subtract(lam, flux, sigma, win):
         segs_hit.append(seg_d)
     if not shapes:
         info['reverted'] = True
-        info['note'] = ('天光段内未检出显著发射峰（>4σ）或与科学线心同位：无扣除'
-                        '对象，退回 mask（F-86/CA-37）')
+        info['note'] = ('No significant emission peak (>4σ) detected within the sky segment, or it coincides in position with the science line center: nothing to subtract; fall back to mask (F-86/CA-37)')
         return flux, win, info
     lc = float(np.mean(lamE[out_any]))
     M = np.column_stack(
@@ -844,7 +730,7 @@ def sky_subtract(lam, flux, sigma, win):
     sky = np.zeros_like(cont)
     for k, (c, fw) in enumerate(shapes):
         sky += coef[2 + k] * np.exp(-4.0 * math.log(2.0) * ((lamE - c) / fw) ** 2)
-    # CA-37 判据：被扣除段核内残差 RMS（扣除连续谱后）须降到 0.7× 以下
+    # CA-37's criterion: the subtracted segment's in-kernel residual RMS (after continuum subtraction) must drop below 0.7×
     core = np.zeros(lamE.size, dtype=bool)
     for seg in segs_hit:
         core |= (lamE >= seg['lo']) & (lamE <= seg['hi'])
@@ -862,60 +748,45 @@ def sky_subtract(lam, flux, sigma, win):
     if rms_b is None or rms_a is None or not rms_b > 0 \
             or rms_a > C_SKY_RESID_FLOOR * rms_b:
         info['reverted'] = True
-        info['note'] = ('残差 RMS 未降到 %.2f× 以下（ratio=%s）：自动退回 mask'
-                        '（F-86/CA-37，不得称「已扣除」）'
+        info['note'] = ('The residual RMS did not drop below %.2f× (ratio=%s); automatically falling back to mask (F-86/CA-37; it must not be described as "subtracted")'
                         % (C_SKY_RESID_FLOOR,
                            None if info['rms_ratio'] is None
                            else '%.3f' % info['rms_ratio']))
         return flux, win, info
-    flux_new = np.array(flux, dtype=float)            # 只读纪律：不改输入数组
+    flux_new = np.array(flux, dtype=float)            # The read-only discipline: never modify the input arrays
     mE_full = np.flatnonzero(mE)
     flux_new[mE_full] = fE - sky
     hit_names = {s['reason'] for s in segs_hit}
     win_new = dict(win, excluded=[s for s in win['excluded']
                                   if s['reason'] not in hit_names])
-    win_new['sky_segs_kept'] = segs_kept              # 未扣除段仍在 mask（可辨）
+    win_new['sky_segs_kept'] = segs_kept              # Unsubtracted segments stay in the mask (distinguishable)
     widx2 = np.flatnonzero(_window_mask(lam, win_new))
     win_new['n_pix_win'] = int(widx2.size)
     info['sky_subtracted'] = True
-    info['note'] = ('天光发射线按线形扣除成功（n=%d，RMS %.3f→%.3f）；'
-                    'sky_subtraction 已计入 not_in_budget（F-58/F-72②）'
+    info['note'] = ('Sky-emission lines were successfully subtracted using the line profile (n=%d, RMS %.3f→%.3f); sky_subtraction is already counted in not_in_budget (F-58/F-72②)'
                     % (len(shapes), rms_b, rms_a))
     return flux_new, win_new, info
 
 
-# ─── 8. 主入口 measure_line（F-34…F-42 + §3.9.3 全量落 S3） ───────────────
+# 8. The main entry measure_line (F-34…F-42 + §3.9.3's full landing in S3)
 
 def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
                  baseline_order=1, half_width=C_LINE_WIN, z=0.0,
                  r_resolution=None, n_boot=C_BOOT_N, budget_left=None,
                  err_seed=None, spec_hash=None, mask_abs=None, mask_emis=None,
                  sky_handling='mask'):
-    """单条线测量唯一入口（S3 三步向导的计算核；纯函数、只读输入）。
-
-    返回 §3.9.3.1 线族行的 §4 键子集：lambda_obs_vac_aa / fwhm_obs_aa /
-    ew_obs_aa / ew_signed_aa / ew_rest_aa / line_flux（发射）/ depth（吸收）/
-    误差键与 ew_err_terms 三键 / err_source{} / err_scope{} / engine_status /
-    snr_res / upper_limit_3sigma / warnings[]。速度族键恒 null + 留位理由
-    （M-6，P3c）。n_boot/budget_left：C_BOOT_N_BUDGET 共享池的请求侧接口
-    （装配层传余量；超限回落 + CA-44③ + boot_budget_applied）。
-    sky_handling（U-31/F-86）：'mask'（默认，天光发射段剔除）| 'subtract'
-    （P3c 的 C_SKY_SIDE 侧带 + 联合线性扣除，失败自动退回 mask + CA-37；
-    大气吸收带永远只 mask，F-72①）。
-    """
+    "The single line measurement's sole entry (the computation core of S3's three-step wizard; a pure function, read-only inputs). Returns §3.9.3.1's line-family row's §4 key subset: lambda_obs_vac_aa / fwhm_obs_aa / ew_obs_aa / ew_signed_aa / ew_rest_aa / line_flux (emission) / depth (absorption) / the error keys and ew_err_terms' three keys / err_source{} / err_scope{} / engine_status / snr_res / upper_limit_3sigma / warnings[]. The velocity-family keys are always null + the slot reason (M-6, P3c). n_boot/budget_left: the C_BOOT_N_BUDGET shared pool's request-side interface (the assembly layer passes the remaining allowance; over budget falls back + CA-44③ + boot_budget_applied). sky_handling (U-31/F-86): 'mask' (the default, sky-emission segments removed) | 'subtract' (P3c's C_SKY_SIDE sidebands + the joint linear subtraction, automatically falling back to mask + CA-37 on failure; atmospheric absorption bands are always only masked, F-72①)."
     lam = np.asarray(lam, dtype=float)
     flux = np.asarray(flux, dtype=float)
     sigma = np.asarray(sigma, dtype=float)
     if lam.size != flux.size or lam.size != sigma.size:
-        raise LineError('E-14', 'lam/flux/sigma 长度不一致')
+        raise LineError('E-14', 'lam/flux/sigma lengths are inconsistent')
     if profile not in _PROFILES:
-        raise LineError('E-14', 'profile ∈ %s（U-26 词表）' % (_PROFILES,))
-    # F-39 闸（P3b）：voigt 只在仪器分辨率可得时开放——全库无 R（r_source='none'
-    # 的库内现状，M-4 未完成）⇒ 拒绝维持，宽度只能作观测宽度报告（TXT-8/CA-08）。
+        raise LineError('E-14', 'profile ∈ %s (the U-26 vocabulary)' % (_PROFILES,))
+    # F-39's gate (P3b): voigt opens only when the instrument resolution is available — the whole catalog has no R (the r_source='none'
+    # in-catalog status quo, M-4 unfinished) ⇒ the refusal stands, and widths can only be reported as observed widths (TXT-8/CA-08).
     if profile == 'voigt' and not r_resolution:
-        raise LineError('E-14', '全库无仪器分辨率 R（r_source=\'none\'，M-4 未'
-                        '完成）：voigt 禁用（F-39/U-26），宽度只能作为观测宽度'
-                        '报告（TXT-8/CA-08）', {'reason': 'voigt_disabled_no_r'})
+        raise LineError('E-14', "No instrument resolution R in the whole library (r_source='none', M-4 not completed): voigt is disabled (F-39/U-26), and the width can only be reported as the observed width (TXT-8/CA-08)", {'reason': 'voigt_disabled_no_r'})
     if sky_handling not in ('mask', 'subtract'):
         raise LineError('E-14', "sky_handling ∈ {'mask', 'subtract'}（U-31）")
     if not 0 <= int(baseline_order) <= 7:
@@ -925,36 +796,33 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
                         mask_abs=mask_abs, mask_emis=mask_emis)
     sky_info = None
     if sky_handling == 'subtract':
-        # F-86（P3c，真解锁：只依赖 C_MASK_EMIS_TABLE 常量与谱数据本身，不依赖
-        # M-6 线表帧/f 值）：大气吸收带段不在本通路（永远 mask，F-72①）。
+        # F-86 (P3c, a true unlock: depends only on the C_MASK_EMIS_TABLE constant and the spectrum data itself, not on
+        # M-6's line-table frames/f values): atmospheric absorption band segments are not on this path (always masked, F-72①).
         flux, win, sky_info = sky_subtract(lam, flux, sigma, win)
         if sky_info['reverted']:
             warnings.append(_warn(
-                'CA-37', '天光线扣除未起效（残差 RMS 未降到扣除前的 '
-                'C_SKY_RESID_FLOOR=%.2f 倍以下），已自动退回 mask：该带仍按剔除'
-                '处理，不得称「已扣除」（F-86/CA-37）' % C_SKY_RESID_FLOOR,
+                'CA-37', 'Sky-line subtraction did not take effect (the residual RMS did not drop below C_SKY_RESID_FLOOR=%.2f times its pre-subtraction value); automatically falling back to mask: this band is still treated as removed and must not be described as "subtracted" (F-86/CA-37)' % C_SKY_RESID_FLOOR,
                 reason='sky_subtract_reverted'))
     widx = np.flatnonzero(_window_mask(lam, win))
     side_idx = _sideband_idx(lam, win)
     idx_fit = np.unique(np.concatenate([side_idx, widx]))
     base = baseline_fit(lam, flux, sigma, side_idx, idx_fit, int(baseline_order))
-    warnings.extend(base.get('ca20', []))             # F-62③ 降阶 CA-20（两路都可达）
+    warnings.extend(base.get('ca20', []))             # F-62③' order reduction CA-20 (reachable on both paths)
     dlam = _grad(lam)
 
-    # ── F-68 门：SNR_res < C_LINE_SNR_MIN ⇒ 不拟合，只报 3σ 上限（CA-44④） ──
+    # F-68's gate: SNR_res < C_LINE_SNR_MIN ⇒ no fitting, reporting only a 3σ upper limit (CA-44④)
     sn = snr_res(win, lam, sigma, base, r_resolution)
     if sn['snr_res'] < C_LINE_SNR_MIN:
         terms0 = _ew_terms(win, lam, flux, sigma, base, dlam)
-        # §3.9.3.1「3σ_W，σ_W 取 F-41/F-96 的总项」：nodetect 时侧带基线已
-        # 拟出、continuum 项可得 ⇒ 上限 = 3·√(photon² + continuum²)，不再只
-        # 用 photon 项（P1 评审修正）。本分支不进 AR(1) 白化通路，F-55 放大
-        # 不适用（ρ 的口径与白化一起在检出路径估计）。
+        # §3.9.3.1's "3σ_W, with σ_W the total term of F-41/F-96": in the nodetect case the sideband baseline has already
+        # been fitted and the continuum term is available ⇒ the upper limit = 3·√(photon² + continuum²), no longer the
+        # photon term alone (the P1 review fix). This branch does not enter the AR(1) whitening path, so F-55's inflation
+        # does not apply (ρ's convention is estimated along with whitening on the detection path).
         cont0 = terms0['continuum']
         ul = 3.0 * math.sqrt(terms0['photon'] ** 2
                              + (cont0 ** 2 if cont0 is not None else 0.0))
         warnings.append(_warn(
-            'CA-44', 'snr_res=%.2f < C_LINE_SNR_MIN=%s：不拟合，只报未检出与 '
-            '3σ 上限（F-68）；误差键按 §3.9.3.1 置 null' % (sn['snr_res'],
+            'CA-44', 'snr_res=%.2f < C_LINE_SNR_MIN=%s: no fitting; only the non-detection and the 3σ upper limit are reported (F-68); the uncertainty keys are set to null per §3.9.3.1' % (sn['snr_res'],
                                                           C_LINE_SNR_MIN),
             reason='snr_res_below_gate'))
         return _assemble_nodetect(win, sn, ul, base, warnings)
@@ -964,8 +832,8 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
         win, base, lam, flux, sigma, idx_fit, profile, axis)
     n_par = _NPAR_OF[profile]
     n_comp = 2 if profile == 'gauss2' else 1
-    if n_comp > C_MAX_COMPONENTS:                     # F-37：成分数上限
-        raise LineError('E-14', '轮廓成分数 %d 超出 C_MAX_COMPONENTS=%s'
+    if n_comp > C_MAX_COMPONENTS:                     # F-37: the component-count cap
+        raise LineError('E-14', 'The number of profile components %d exceeds C_MAX_COMPONENTS=%s'
                         % (n_comp, C_MAX_COMPONENTS))
     rho, rho_warn = _errs.rho_lag1(flux[idx_fit])
     if rho_warn:
@@ -975,42 +843,38 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
         lam, flux, sigma, idx_fit, base, x0, bounds, win, shape_fn, n_comp,
         axis, L, n_par)
     theta = best.x.copy()
-    chi2 = 2.0 * best.cost                            # F-93①（无 loss=，D-15）
+    chi2 = 2.0 * best.cost                            # F-93① (no loss=, D-15)
     dof = int(idx_fit.size) - theta.size
     if best.status == 0 or optimality > C_OPTIMALITY_MAX:   # F-91⑦ + CA-44①
-        warnings.append(_warn('CA-44', '线拟合未收敛（status=%d 或 optimality '
-                              '超限），误差不可按 1σ 解读' % best.status))
-    # ── 协方差（F-93：全有/全无；触界/强相关 ⇒ 该参数 σ null + CA-44②） ──
+        warnings.append(_warn('CA-44', 'The line fit did not converge (status=%d or optimality exceeded); the uncertainties cannot be interpreted as 1σ' % best.status))
+    # The covariance (F-93: all-or-nothing; boundary-hit/strongly correlated ⇒ that parameter's σ null + CA-44②)
     sigma0, cov_reason = _cov_from_jac(best.jac, dof)
-    if cov_reason == 'rank_deficient':                # 差分步长塌缩救援（同 S2）
+    if cov_reason == 'rank_deficient':                # The collapsed-difference-step rescue (same as S2)
         s2, r2 = _cov_from_jac(_ct._hybrid_jac(fun, theta), dof)
         if r2 is None:
             sigma0, cov_reason = s2, None
     infl = _infl(chi2, dof)
     if cov_method == 'diag_infl':
-        infl *= _errs.corr_inflation(rho)             # F-92③ 降级路放大
+        infl *= _errs.corr_inflation(rho)             # F-92③' downgrade-path inflation
     if sigma0 is None:
-        warnings.append(_warn('CA-44', '线参数协方差整体不可信（%s），逐参数 σ '
-                              '全部置 null' % cov_reason))
+        warnings.append(_warn('CA-44', 'The line-parameter covariance is untrustworthy overall (%s); all per-parameter σ are set to null' % cov_reason))
     sig_raw = np.sqrt(np.diag(sigma0)) if sigma0 is not None \
         else np.full(theta.size, np.nan)
     sig = sig_raw * infl
-    for i, nm in enumerate(names):                    # F-93③ 触界 ⇒ σ null
+    for i, nm in enumerate(names):                    # F-93③ boundary-hit ⇒ σ null
         if best.active_mask[i] != 0:
             sig[i] = np.nan
-            warnings.append(_warn('CA-44', '参数 %s 触界，σ 判不可信，报告值'
-                                  '降级为上限/下限表述（F-93③）' % nm))
-    for i in range(theta.size):                       # F-93③ 强相关 ⇒ σ null
+            warnings.append(_warn('CA-44', 'Parameter %s hits a boundary and its σ is judged untrustworthy; the reported value is downgraded to an upper/lower-limit statement (F-93③)' % nm))
+    for i in range(theta.size):                       # F-93③ strongly correlated ⇒ σ null
         for j in range(i + 1, theta.size):
             if sigma0 is not None and sig_raw[i] > 0 and sig_raw[j] > 0 \
                     and abs(sigma0[i, j] / (sig_raw[i] * sig_raw[j])) \
                     > C_DEGEN_RHO:
                 sig[i] = sig[j] = np.nan
-                warnings.append(_warn('CA-44', '参数 %s/%s 强相关(|ρ|>%s)，σ '
-                                      '判不可信（F-93③）'
+                warnings.append(_warn('CA-44', 'Parameters %s/%s are strongly correlated (|ρ|>%s); the σ are judged untrustworthy (F-93③)'
                                       % (names[i], names[j], C_DEGEN_RHO)))
 
-    # ── 派生量（λ/FWHM：u 空间解出乘 λ 换回 Å，F-70；观测宽度 TXT-8） ──
+    # Derived quantities (λ/FWHM: solved in u space then multiplied by λ back to Å, F-70; the observed width TXT-8)
     nc = base['order'] + 1
     b_ax = axis[1]
     u0_1, w_1 = float(theta[nc + 1]), float(theta[nc + 2])
@@ -1023,49 +887,43 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
     if sigma0 is not None and np.isfinite(sig[nc + 1]):
         lam_err = lam0 * (b_ax / 2.0) * float(sig[nc + 1])   # σ_λ = λ·σ_u
         g_fw = np.zeros(theta.size)
-        if n_par == 4:                                # ∂FWHM_u/∂w、∂/∂g（O-L 解析）
+        if n_par == 4:                                # ∂FWHM_u/∂w, ∂/∂g (the O-L analytic form)
             dFw, dFg = _voigt_fwhm_u_grad(w_1, float(theta[nc + 3]))
             g_fw[nc + 2] = lam0 * (b_ax / 2.0) * dFw
             g_fw[nc + 3] = lam0 * (b_ax / 2.0) * dFg
         else:
-            g_fw[nc + 1] = fwhm_obs * b_ax / 2.0      # ∂/∂u0（λ 的 Jacobian）
+            g_fw[nc + 1] = fwhm_obs * b_ax / 2.0      # ∂/∂u0 (λ's Jacobian)
             g_fw[nc + 2] = fwhm_obs / w_1
         fwhm_err = math.sqrt(max(float(g_fw @ sigma0 @ g_fw), 0.0)) * infl
     if fwhm_err is not None and not math.isfinite(fwhm_err):
-        # F-93③ 传导（P2a）：delta_method 传播结果非有限 ⇒ null + CA-44②，
-        # 禁 NaN 出户（_assemble 的 isfinite 过滤不挂签，这里补守卫+告警）。
+        # F-93③' conduction (P2a): a non-finite delta_method propagation result ⇒ null + CA-44②,
+        # NaN is never let out the door (_assemble's isfinite filter does not sign; this adds the guard + warning).
         fwhm_err = None
-        warnings.append(_warn('CA-44', 'fwhm_obs_err_aa 的链式传播结果非有限'
-                              '（σ NaN），置 null（F-93③）',
+        warnings.append(_warn('CA-44', 'The chained propagation result of fwhm_obs_err_aa is non-finite (σ NaN); set to null (F-93③)',
                               reason='derived_err_nonfinite'))
 
-    # ── EW 闭式三项（F-41/F-96）；基线项缺失 ⇒ 自助回落，仍缺 ⇒ E-15 d) 类 ──
+    # The EW closed form's three terms (F-41/F-96); a missing baseline term ⇒ the bootstrap fallback, still missing ⇒ E-15's class d)
     terms = _ew_terms(win, lam, flux, sigma, base, dlam)
-    # F-41/F-55：相邻像素相关 ⇒ 闭式 photon 与总项乘 √((1+ρ)/(1−ρ))（F-41
-    # 明文「相邻像素相关时按 F-55 放大」；口径与 F-55 一致：ρ 不可估或
-    # ρ ≤ C_RHO_MIN 时不放大。自助路已带白化 L 的相关结构，不二次放大。）
+    # F-41/F-55: adjacent-pixel correlation ⇒ the closed form's photon and total terms multiply √((1+ρ)/(1−ρ)) (F-41
+    # states plainly "inflate per F-55 when adjacent pixels are correlated"; the convention matches F-55: no inflation when ρ is
+    # unestimable or ρ ≤ C_RHO_MIN. The bootstrap path already carries the whitening L's correlation structure and is not inflated twice.)
     rho_infl = _errs.corr_inflation(rho)
     ew_err_note = None
     if rho_infl > 1.0:
-        ew_err_note = ('相邻像素相关（rho_lag1=%.2f > C_RHO_MIN）：闭式 '
-                       'EW/线流量误差的 photon 与总项已按 F-55 放大 ×%.3f'
-                       '（F-41/F-55）；err_source=bootstrap 分支的白化复本'
-                       '自带相关结构，不二次放大' % (rho, rho_infl))
+        ew_err_note = ('Adjacent-pixel correlation (rho_lag1=%.2f > C_RHO_MIN): the photon and total terms of the closed-form EW/line-flux uncertainties have been inflated by ×%.3f per F-55 (F-41/F-55); the whitened replicates of the err_source=bootstrap branch carry their own correlation structure and are not inflated a second time' % (rho, rho_infl))
     cap = C_BOOT_N_BUDGET if budget_left is None else int(budget_left)
     want_boot = min(int(n_boot), C_BOOT_N, max(cap, 0))
     boot, n_boot_used, seed = None, 0, None
     if not terms['baseline_ok']:
         if want_boot < 2:
-            raise LineError('E-15', 'EW 误差缺连续谱/基线项且自助不可用（协方差 '
-                            'null 或预算耗尽）——F-94③/F-96⑥ 的 d) 类',
+            raise LineError('E-15', 'The EW uncertainty lacks the continuum/baseline terms and bootstrap is unavailable (covariance null or budget exhausted) — the d) case of F-94③/F-96⑥',
                             {'reason': 'ew_err_baseline_term_missing'})
         seed = _resolve_seed(spec_hash, err_seed)
         boot = _bootstrap(win, lam, flux, sigma, idx_fit, base, theta,
                           shape_fn, n_comp, axis, L, want_boot, seed, bounds,
                           n_par)
         n_boot_used = boot['n_used']
-        warnings.append(_warn('CA-44', '闭式协方差不可用：EW 误差回落自助分位'
-                              '（F-95②/F-93③），err_source=bootstrap',
+        warnings.append(_warn('CA-44', 'The closed-form covariance is unavailable: the EW uncertainty falls back to bootstrap quantiles (F-95②/F-93③), err_source=bootstrap',
                               reason='closed_fallback_bootstrap'))
     elif want_boot >= 2:
         seed = _resolve_seed(spec_hash, err_seed)
@@ -1073,9 +931,8 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
                           shape_fn, n_comp, axis, L, want_boot, seed, bounds,
                           n_par)
         n_boot_used = boot['n_used']
-        if want_boot < int(n_boot):                   # F-95③：超预算回落 + CA-44③
-            warnings.append(_warn('CA-44', '自助请求 %d 次超共享池上限 %d（'
-                                  'C_BOOT_N/C_BOOT_N_BUDGET），按 %d 次回落'
+        if want_boot < int(n_boot):                   # F-95③: over budget falls back + CA-44③
+            warnings.append(_warn('CA-44', 'The bootstrap requested %d evaluations, exceeding the shared-pool limit %d (C_BOOT_N/C_BOOT_N_BUDGET); falling back to %d'
                                   % (int(n_boot), want_boot, want_boot),
                                   reason='boot_budget'))
 
@@ -1086,17 +943,15 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
         ew_boot_lo = float(np.percentile(boot['ew'], 16))
         ew_boot_hi = float(np.percentile(boot['ew'], 84))
     if terms['baseline_ok']:
-        # F-55 放大乘在总项上（photon 原值进平方和，rho_infl 乘在外层——
-        # 回显的 terms['photon'] 在 _assemble 前同步放大，见下）
+        # F-55's inflation multiplies on the total term (the photon original value enters the sum of squares, with rho_infl multiplied at the outer layer —
+        # the echoed terms['photon'] is inflated in sync before _assemble, see below)
         ew_err = rho_infl * math.sqrt(terms['photon'] ** 2
                                       + terms['continuum'] ** 2)
-        # F-96③：coherent/continuum > 3× ⇒ CA-44⑤（order/Δλ/W 进说明，TXT-23）
+        # F-96③: coherent/continuum > 3× ⇒ CA-44⑤ (order/Δλ/W into the note, TXT-23)
         if terms['continuum'] and terms['continuum_coherent'] is not None \
                 and terms['continuum_coherent'] > 3.0 * terms['continuum']:
             warnings.append(_warn(
-                'CA-44', 'ew_err_terms.continuum_coherent/continuum = %.1f > 3：'
-                '基线阶数 %d 或窗口宽度（Δλ=%.1f Å, W=%.2f Å）主导整体安置项，'
-                '保留该行为并写明（F-96③④/TXT-23），禁止为消除它改公式或缩窗口'
+                'CA-44', 'ew_err_terms.continuum_coherent/continuum = %.1f > 3: the baseline order %d or the window width (Δλ=%.1f Å, W=%.2f Å) dominates the overall placement term; the behavior is kept and documented (F-96③④/TXT-23); changing the formula or shrinking the window to eliminate it is forbidden'
                 % (terms['continuum_coherent'] / terms['continuum'],
                    base['order'], terms['dl_tot'], terms['W_signed'])))
     elif boot is not None and boot['ew'].size >= 2:
@@ -1104,13 +959,13 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
         ew_err_src = 'bootstrap'
     if terms['baseline_ok'] and boot is not None and boot['ew'].size >= 2:
         msg = _closed_vs_boot(ew_err, ew_boot_lo, ew_boot_hi)
-        if msg:                                       # F-96⑦：两个都列（T-65）
+        if msg:                                       # F-96⑦: list both (T-65)
             warnings.append(_warn('CA-44', msg, reason='closed_vs_bootstrap'))
 
     W_signed = terms['W_signed']
     x_z = 1.0 + float(z or 0.0)
     is_em = line_kind == 'emission'
-    # ── line_flux（发射，加性基线）/ depth（吸收，比值型）——F-67 互斥空值 ──
+    # line_flux (emission, additive baseline) / depth (absorption, ratio type) — F-67's mutually exclusive empties
     line_flux = line_flux_err = None
     lf_terms = None
     depth = d_lo = d_hi = None
@@ -1129,11 +984,11 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
         if sigma0 is not None:
             g_d = _depth_grad(theta, base, shape_fn, n_comp, n_par)
             s_d = math.sqrt(max(float(g_d @ sigma0 @ g_d), 0.0)) * infl
-            # F-93③ 传导（P2a）：传播结果非有限（σ NaN）⇒ 视为不可用，落
-            # 入下方 depth_src=='none' 分支置 null + CA-44②，禁 NaN 出户。
+            # F-93③' conduction (P2a): a non-finite propagation result (σ NaN) ⇒ treated as unavailable, falling
+            # into the depth_src=='none' branch below, set to null + CA-44②; NaN is never let out the door.
             if math.isfinite(s_d) and (s_d > C_REL_NONLIN * abs(depth)
                                        or depth == 0):
-                # F-95②：比值型超线性判据 ⇒ 自助 16/84 分位（禁对称）
+                # F-95②: the ratio type's super-linearity criterion ⇒ the bootstrap's 16/84 quantiles (symmetric forbidden)
                 if boot is not None and boot['depth'].size >= 2:
                     depth_src = 'bootstrap'
                     d_lo = float(depth - np.percentile(boot['depth'], 16))
@@ -1142,13 +997,11 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
                 depth_src = 'delta_method'
                 d_lo = d_hi = s_d
         if depth_src == 'none':
-            warnings.append(_warn('CA-44', 'depth 误差不可按 1σ 解读（协方差 '
-                                  'null、传播结果非有限或自助不可用，'
-                                  'F-95②/F-93③）',
+            warnings.append(_warn('CA-44', 'The depth uncertainty cannot be interpreted as 1σ (covariance null, propagation result non-finite, or bootstrap unavailable, F-95②/F-93③)',
                                   reason='depth_err_unavailable'))
     boot_budget_applied = any(w.get('reason') == 'boot_budget'
                               for w in warnings)
-    if rho_infl > 1.0:                                # 回显口径与总项同步放大
+    if rho_infl > 1.0:                                # The echo convention is inflated in sync with the total term
         terms['photon'] = terms['photon'] * rho_infl
         if lf_terms is not None:
             lf_terms['photon'] = lf_terms['photon'] * rho_infl
@@ -1160,10 +1013,10 @@ def measure_line(lam, flux, sigma, lam_center, line_kind, *, profile='gauss1',
                     depth, d_lo, d_hi, depth_src, boot_budget_applied,
                     warnings)
     if ew_err_note is not None:
-        # F-55 放大的书面注明（TXT-23：误差求法口径可辨）
+        # F-55's inflation noted in writing (TXT-23: the error-computation convention is discernible)
         res['ew_err_note'] = ew_err_note
-    # F-95①：voigt 的 depth 误差梯度走有限差分（解析不可得），回显 delta 口径；
-    # F-86：天光扣除信息块（mask 路径恒 None，簿记容器不影响数值键）。
+    # F-95①: voigt's depth error gradient goes through finite differences (the analytic form unavailable), echoing the delta convention;
+    # F-86: the sky-subtraction info block (None forever on the mask path; the bookkeeping container does not affect the numeric keys).
     res['depth_err_delta'] = 'fd' if n_par == 4 else 'analytic'
     res['sky_subtract'] = sky_info
     return res
@@ -1176,7 +1029,7 @@ def _assemble(win, sn, base, profile, names, theta, sig, sig_raw, infl, chi2,
               lam_err, fwhm_obs, fwhm_err, W_signed, x_z, line_flux,
               line_flux_err, lf_terms, depth, d_lo, d_hi, depth_src,
               boot_budget_applied, warnings):
-    """§4 线表键装配（F-94：值键与误差键同批出现；F-67 互斥空值）。"""
+    '§4 line-table key assembly (F-94: value keys and error keys appear in the same batch; F-67 mutually exclusive empties).'
     is_em = win['line_kind'] == 'emission'
     ew_obs = abs(W_signed)
     err_source = {
@@ -1213,12 +1066,12 @@ def _assemble(win, sn, base, profile, names, theta, sig, sig_raw, infl, chi2,
         'ew_err_aa': ew_err, 'ew_err_form': 'two_term',
         'ew_err_terms': ew_err_terms,
         'ew_boot_lo_aa': ew_boot_lo, 'ew_boot_hi_aa': ew_boot_hi,
-        'line_flux': line_flux if is_em else None,      # F-67：吸收恒 null
+        'line_flux': line_flux if is_em else None,      # F-67: absorption always null
         'line_flux_err': line_flux_err if is_em else None,
         'line_flux_err_terms': None if not is_em else {
             'photon': lf_terms['photon'], 'continuum': lf_terms['continuum'],
             'continuum_coherent': lf_terms['continuum_coherent']},
-        'depth': None if is_em else depth,              # F-67：发射恒 null
+        'depth': None if is_em else depth,              # F-67: emission always null
         'depth_err_lo': None if is_em else d_lo,
         'depth_err_hi': None if is_em else d_hi,
         'err_source': err_source,
@@ -1252,7 +1105,7 @@ def _assemble(win, sn, base, profile, names, theta, sig, sig_raw, infl, chi2,
 
 
 def _assemble_nodetect(win, sn, upper_limit, base, warnings):
-    """F-68 未检出分支：不拟合；误差键 null + CA-44④；上限走 count 免配对行。"""
+    "F-68's non-detection branch: no fitting; error keys null + CA-44④; upper limits go through the count's pairing-free rows."
     return {
         'detected': False, 'line_kind': win['line_kind'],
         'lambda_center_input_aa': win['center'],
@@ -1274,8 +1127,7 @@ def _assemble_nodetect(win, sn, upper_limit, base, warnings):
                        'depth': 'none', 'lambda_obs_vac_aa': 'none',
                        'fwhm_obs_aa': 'none'},
         'err_scope': {k: 'stat' for k in ('ew_obs_aa', 'line_flux', 'depth')},
-        'null_reason': ('snr_res=%.2f < C_LINE_SNR_MIN=%s：未检出，只报 3σ 上限'
-                        '（F-68/CA-44④）' % (sn['snr_res'], C_LINE_SNR_MIN)),
+        'null_reason': ('snr_res=%.2f < C_LINE_SNR_MIN=%s: not detected; only the 3σ upper limit is reported (F-68/CA-44④)' % (sn['snr_res'], C_LINE_SNR_MIN)),
         'baseline': {'order': base['order'], 'cond_2': base['cond_2'],
                      'poly_basis': base['poly_basis'], 'n_clip': base['n_clip']},
         'snr_res': sn['snr_res'], 'n_pix_per_res': sn['n_pix_per_res'],
@@ -1284,20 +1136,10 @@ def _assemble_nodetect(win, sn, upper_limit, base, warnings):
     }
 
 
-# ─── 9. 生长曲线（F-71：线性域 N；饱和 ⇒ 下限 + CA-27） ───────────────────
+# 9. The curve of growth (F-71: N in the linear domain; saturation ⇒ a lower limit + CA-27)
 
 def growth_curve(lines, boot_ews=None):
-    """F-71 柱密度（线性生长域）：N = 1.1296e17·W[mÅ]/(λ0²·f)（系数就地导出，
-    见 N_COEF_CGS 注；禁输出速度结构/金属丰度等派生量）。lines: [{species,
-    lambda0_rest_aa, f_osc, ew_obs_aa, ew_err_aa}]（EW 以 Å 计 ⇒ mÅ=Å×1e3；
-    f 缺 ⇒ 该线只报 EW，note 书面原因）。
-
-    饱和判据（CA-27）：同离子多条线的 N 互差 (max−min)/min > C_COG_TOL_RATIO
-    ⇒ column_density=null、column_density_lower_bound=min N、σ 键 null、挂
-    CA-27。线性域 σ_N/N = σ_W/W（delta_method）；boot_ews 给出时（自助 EW 复
-    本，F-95③ 同一预算池产物）⇒ N 区间取自助 16/84 分位（弯曲段禁对称），
-    err_source='bootstrap'。
-    """
+    "F-71's column density (the linear growth domain): N = 1.1296e17·W[mÅ]/(λ0²·f) (the coefficient derived in place, see the N_COEF_CGS note; outputting derived quantities like velocity structure/metallicity is forbidden). lines: [{species, lambda0_rest_aa, f_osc, ew_obs_aa, ew_err_aa}] (EW in Å ⇒ mÅ=Å×1e3; a missing f ⇒ that line reports only EW, with the note giving the written reason). The saturation criterion (CA-27): the same ion's multiple lines' N mutual difference (max−min)/min > C_COG_TOL_RATIO ⇒ column_density=null, column_density_lower_bound=min N, the σ keys null, raising CA-27. In the linear domain σ_N/N = σ_W/W (delta_method); when boot_ews is given (bootstrap EW replicas, products of F-95③' same budget pool) ⇒ N's interval takes the bootstrap 16/84 quantiles (symmetric forbidden in the curved segment), with err_source='bootstrap'."
     from .constants import C_COG_TOL_RATIO
     per_line, warnings = [], []
     for ln in lines:
@@ -1307,17 +1149,17 @@ def growth_curve(lines, boot_ews=None):
                'f_oscillator': f_osc, 'ew_obs_aa': ln.get('ew_obs_aa'),
                'column_density': None, 'sigma_n': None, 'note': None}
         if f_osc is None:
-            row['note'] = '库内无振子强度，只报 EW（F-71）'
+            row['note'] = 'No oscillator strengths in the library; only the EW is reported (F-71)'
             per_line.append(row)
             continue
         lam0 = float(ln['lambda0_rest_aa'])
         ew_v = ln.get('ew_obs_aa')
-        # EW=0/负/非有限守卫（P2 评审）：W=0 ⇒ N=0，会把 0 带进多线族——
-        # 饱和判据 (max−min)/min 除零、逆方差 1/σ_N² 除零。该线不进柱密度族，
-        # 只报 EW 并给书面原因（F-94③ 的 none 语义：不是 0、不冒充）。
+        # The EW=0/negative/non-finite guard (the P2 review): W=0 ⇒ N=0, which would carry 0 into the multi-line family —
+        # the saturation criterion (max−min)/min divides by zero, as does the inverse variance 1/σ_N². That line does not enter the column-density family,
+        # reporting only the EW with a written reason (F-94③'s none semantics: not 0, no passing off).
         if ew_v is None or not math.isfinite(float(ew_v)) \
                 or not float(ew_v) > 0:
-            row['note'] = 'EW 非正或非有限（未检出），不进柱密度族（F-71）'
+            row['note'] = 'The EW is non-positive or non-finite (not detected); it does not enter the column-density family (F-71)'
             per_line.append(row)
             continue
         n = N_COEF_CGS * float(ew_v) * 1e3 / (lam0 ** 2 * float(f_osc))
@@ -1337,23 +1179,22 @@ def growth_curve(lines, boot_ews=None):
     if len(ns) >= 2 and (max(ns) - min(ns)) / min(ns) > C_COG_TOL_RATIO:
         out['saturated'] = True
         out['column_density_lower_bound'] = min(ns)
-        msg = ('同离子多线柱密度互差 %.2f > C_COG_TOL_RATIO=%s：生长曲线已饱和，'
-               'column_density 只能作下限，σ 键置 null（F-71/CA-27）'
+        msg = ('The column densities from multiple lines of the same ion differ by %.2f > C_COG_TOL_RATIO=%s: the curve of growth is saturated; column_density can only serve as a lower limit, and the σ keys are set to null (F-71/CA-27)'
                % ((max(ns) - min(ns)) / min(ns), C_COG_TOL_RATIO))
         out['ca27'] = msg
         warnings.append(_warn('CA-27', msg))
         return out
     w = [r for r in per_line if r['column_density'] is not None]
     if not all(r['sigma_n'] and r['sigma_n'] > 0 for r in w):
-        out['column_density'] = float(np.mean(ns))    # σ 缺 ⇒ 等权均值、不立 σ
+        out['column_density'] = float(np.mean(ns))    # σ missing ⇒ an equal-weight mean, with no σ established
         out['err_source'] = 'none'
         return out
     iv = [1.0 / r['sigma_n'] ** 2 for r in w]
     vals = np.array([r['column_density'] for r in w])
-    out['column_density'] = float(np.sum(vals * iv) / sum(iv))   # 逆方差合成
+    out['column_density'] = float(np.sum(vals * iv) / sum(iv))   # The inverse-variance combination
     out['column_density_err'] = math.sqrt(1.0 / sum(iv))
     out['err_source'] = 'delta_method'
-    if boot_ews is not None:                          # 弯曲段：自助分位（不对称）
+    if boot_ews is not None:                          # The curved segment: bootstrap quantiles (asymmetric)
         nb = [N_COEF_CGS * np.asarray(b) * 1e3
               / (float(r['lambda0_rest_aa']) ** 2 * float(r['f_oscillator']))
               for r, b in zip(w, boot_ews)

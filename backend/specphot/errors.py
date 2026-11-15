@@ -1,19 +1,4 @@
-"""specphot S1-e：误差三分解（σ_stat / σ_cal / σ_resp）与代理误差（02 §3.5）。
-
-纪律：
-  - 三分量分列输出，禁止合成单一总误差入库（F-21）；not_in_budget 至少含
-    wavecal / aperture / flux_calibration / sky_subtraction（F-58）。
-  - 二阶差分代理必须乘一致性因子（F-54）：σ_px = C_SCALE_2ND_DIFF·median|2F_i − F_{i−j} − F_{i+j}|，
-    j = C_SIGMA_STRIDE = 2（L-46 式(1) 转述的 DER_SNR 原设置）；未乘因子偏大 ~65%（T-34）。
-    mad_window 支必须乘 C_MAD_SCALE；C_MAD_WIN 只用于该支。
-  - AR(1) 放大（F-55）：r > C_RHO_MIN 时积分 σ 乘 √((1+r)/(1−r)) 并回显 rho_lag1
-    与 corr_infl；r 不可估（点数 < 30）挂 CA-21，不得默认 r=0。
-  - 次序纪律（F-97①②）：代理 σ 先按 k_proxy(ρ, j) 去偏（修估计量本身），再进
-    F-55 的积分放大（修传播）；两个因子不可互相顶替，也不可只用其一。
-  - σ_cal 消去规则（F-56）：参与锚定的波段 delta_m 方差乘 (1 − h_i)；未参与的
-    加上 (2.5/ln10 · σ_κ/κ*)²。禁止全波段同一因子。
-  - σ_resp 是下限（F-57）：默认 = 光子/能量两加权之差（resp_method='lower_bound'）。
-"""
+"specphot S1-e: the three-way error decomposition (σ_stat / σ_cal / σ_resp) and proxy errors (02 §3.5). Discipline: - The three components are output in separate columns; synthesizing a single total error into the database is forbidden (F-21); not_in_budget contains at least wavecal / aperture / flux_calibration / sky_subtraction (F-58). - The second-difference proxy must multiply the consistency factor (F-54): σ_px = C_SCALE_2ND_DIFF·median|2F_i − F_{i−j} − F_{i+j}|, with j = C_SIGMA_STRIDE = 2 (the DER_SNR original setting as restated by L-46 Eq.(1)); omitting the factor runs ~65% high (T-34). The mad_window branch must multiply C_MAD_SCALE; C_MAD_WIN is used only by that branch. - AR(1) inflation (F-55): with r > C_RHO_MIN the integration σ multiplies √((1+r)/(1−r)) and rho_lag1 with corr_infl are echoed; an unestimable r (fewer than 30 points) raises CA-21, never defaulting to r=0. - The order discipline (F-97①②): the proxy σ is de-biased by k_proxy(ρ, j) first (fixing the estimator itself), then enters F-55's integration inflation (fixing the propagation); the two factors never substitute for each other, nor is only one used. - σ_cal's cancellation rule (F-56): participating bands' delta_m variance multiplies (1 − h_i); non-participating ones add (2.5/ln10 · σ_κ/κ*)². One factor for all bands is forbidden. - σ_resp is a lower bound (F-57): default = the difference between the photon and energy weightings (resp_method='lower_bound')."
 import math
 
 import numpy as np
@@ -23,7 +8,7 @@ from .constants import (C_SCALE_2ND_DIFF, C_MAD_SCALE, C_MAD_WIN,
 
 MAG_PER_LN_FLUX = 2.5 / math.log(10.0)   # σ_m = MAG_PER_LN_FLUX · σ_f/f
 NOT_IN_BUDGET = ['wavecal', 'aperture', 'flux_calibration',
-                 'sky_subtraction']       # F-58 的下限集
+                 'sky_subtraction']       # F-58's lower-bound set
 
 
 def _warn(code, message):
@@ -31,17 +16,17 @@ def _warn(code, message):
 
 
 def usable_err_column(flux_err):
-    """F-23：误差列全 0 / 全 NaN / 不可解析 ⇒ 等同缺失（代理 + CA-06）。"""
+    'F-23: an all-zero / all-NaN / unparseable error column ⇒ treated as missing (proxy + CA-06).'
     if flux_err is None:
         return False
     e = np.asarray(flux_err, dtype=float)
     return bool(np.any(np.isfinite(e) & (e > 0.0)))
 
 
-# ─── σ_stat：代理逐像素 σ 与传播 ───────────────────────────────────────
+# σ_stat: the proxy per-pixel σ and its propagation
 
 def sigma_second_diff(flux, j=C_SIGMA_STRIDE):
-    """F-54 默认支（sigma_method='second_diff'）。点数 < 2j+1 ⇒ None（由装配层挂 CA-06）。"""
+    "F-54's default branch (sigma_method='second_diff'). Fewer than 2j+1 points ⇒ None (the assembly layer raises CA-06)."
     f = np.asarray(flux, dtype=float)
     if f.size < 2 * j + 1:
         return None
@@ -50,40 +35,26 @@ def sigma_second_diff(flux, j=C_SIGMA_STRIDE):
 
 
 def sigma_second_diff_dual(flux):
-    """F-97⑤ 双 j 对照：同一条谱同时算 j=1 与 j=C_SIGMA_STRIDE 两个 σ̂（原始估计）。
-
-    返回 {'j1': …, 'j2': …}；某 j 点数不足 ⇒ 该键 None，由装配层置响应双 j 键为
-    null（不冒充，TXT-23）。取大者与一致性判据在装配层按 |ρ| 与 C_RHO_MIN 裁决。"""
+    "F-97⑤'s dual-j cross-check: compute both σ̂ at j=1 and j=C_SIGMA_STRIDE from the same spectrum (raw estimates). Returns {'j1': …, 'j2': …}; when a j lacks enough points ⇒ that key is None, and the assembly layer sets the response's dual-j key to null (no passing off, TXT-23). Taking the larger one and the consistency verdict are decided at the assembly layer by |ρ| against C_RHO_MIN."
     return {'j1': sigma_second_diff(flux, j=1),
             'j2': sigma_second_diff(flux, j=C_SIGMA_STRIDE)}
 
 
 def k_proxy(rho, j=C_SIGMA_STRIDE):
-    """F-97① 的去偏因子：k_proxy(ρ,j) = √((6 − 8ρ^j + 2ρ^(2j))/6)。
-
-    核 [1,−2,1] 施加在间隔 j 个像素的三点上、AR(1) 系数 ρ 时的核方差
-    σ²(6 − 8ρ^j + 2ρ^(2j))（就地展开：Σa_k² = 6，两两协方差项 2[−2ρ^j − 2ρ^j +
-    ρ^(2j)]）。直接把 σ̂ 当逐像素 σ 会系统性偏小，须先除以本因子再去偏：
-    σ_px = σ̂ / k_proxy(ρ, j_used)。锚点（F-97① 正文）：k_proxy(0.5,1)=0.6455、
-    k_proxy(0.5,2)=0.8292、k_proxy(0.9,1)=0.2646（模块级 assert 钉 1e-3）。
-    ρ 不可估（None）⇒ 返回 1.0（不做去偏，也不冒充做过）。"""
+    "F-97①'s de-biasing factor: k_proxy(ρ,j) = √((6 − 8ρ^j + 2ρ^(2j))/6). The variance of the kernel [1,−2,1] applied to three points spaced j pixels apart with AR(1) coefficient ρ is σ²(6 − 8ρ^j + 2ρ^(2j)) (expanded in place: Σa_k² = 6, and the pairwise covariance terms 2[−2ρ^j − 2ρ^j + ρ^(2j)]). Treating σ̂ directly as the per-pixel σ is systematically too small; divide by this factor first to de-bias: σ_px = σ̂ / k_proxy(ρ, j_used). Anchors (the body of F-97①): k_proxy(0.5,1)=0.6455, k_proxy(0.5,2)=0.8292, k_proxy(0.9,1)=0.2646 (pinned by module-level asserts to 1e-3). When ρ cannot be estimated (None) ⇒ return 1.0 (no de-biasing, and no pretending it happened)."
     if rho is None:
         return 1.0
     return math.sqrt((6.0 - 8.0 * rho ** j + 2.0 * rho ** (2 * j)) / 6.0)
 
 
-# F-97① 的三个正文数值锚点（容差 1e-3，防手滑改错公式方向）
+# F-97①' three in-text numeric anchors (tolerance 1e-3, guarding against slips that flip a formula's direction)
 assert abs(k_proxy(0.5, 1) - 0.6455) < 1e-3
 assert abs(k_proxy(0.5, 2) - 0.8292) < 1e-3
 assert abs(k_proxy(0.9, 1) - 0.2646) < 1e-3
 
 
 def sigma_mad_window(flux, win=C_MAD_WIN):
-    """F-54 备选支（sigma_method='mad_window'）：滑窗残差的 MAD × C_MAD_SCALE。
-
-    残差 = F − 窗内**均值**（不是中位数）：正态减去窗均值仍是正态，MAD 一致性成立，
-    实测回收偏差 −0.7%（T-34 容差 1% 内）；减窗中位数会把残差分布压离正态
-    （中位数追逐中心样本），实测偏差 −2.3% 超容差，故不用。"""
+    "F-54's alternative branch (sigma_method='mad_window'): MAD of sliding-window residuals × C_MAD_SCALE. The residual = F − the window's **mean** (not the median): a normal minus the window mean is still normal, so MAD consistency holds, and the measured recovery bias is −0.7% (within T-34's 1% tolerance); subtracting the window median pushes the residual distribution away from normal (the median chases central samples), with a measured bias of −2.3% over tolerance, so it is not used."
     f = np.asarray(flux, dtype=float)
     win = int(win)
     if f.size < win or win < 3:
@@ -95,16 +66,10 @@ def sigma_mad_window(flux, win=C_MAD_WIN):
 
 
 def rho_lag1(flux):
-    """F-55 的滞后一阶自相关估计 → (rho, warning)。
-
-    估计量：一阶差分的 lag-1 相关 ρ_d，AR(1) 下 ρ_d = −(1−r)/2 ⇒ r = 1 + 2ρ_d
-    （差分顺带消去缓变连续谱趋势；F-97 的去偏与双 j 报告随预处理切片细化）。
-    点数 < 30 ⇒ (None, CA-21)：不得默认 r=0 静默通过（T-35）。
-    """
+    "F-55's lag-1 autocorrelation estimate → (rho, warning). Estimator: the lag-1 correlation ρ_d of first differences; under AR(1), ρ_d = −(1−r)/2 ⇒ r = 1 + 2ρ_d (differencing also removes the slowly varying continuum trend; F-97's de-biasing and dual-j reporting refine with the preprocessed slice). Fewer than 30 points ⇒ (None, CA-21): defaulting to r=0 and passing silently is not allowed (T-35)."
     f = np.asarray(flux, dtype=float)
     if f.size < 30:
-        return None, _warn('CA-21', '点数 < 30，相邻像素相关性不可估，'
-                                    '未做 AR(1) 放大（不等于 r=0）')
+        return None, _warn('CA-21', 'Fewer than 30 points: the adjacent-pixel correlation cannot be estimated and no AR(1) inflation was applied (this does not mean r=0)')
     d = np.diff(f)
     if float(np.std(d[:-1])) == 0.0 or float(np.std(d[1:])) == 0.0:
         return 0.0, None
@@ -113,18 +78,14 @@ def rho_lag1(flux):
 
 
 def corr_inflation(rho):
-    """F-55：r > C_RHO_MIN ⇒ √((1+r)/(1−r))；否则 1.0（r=None 不放大）。"""
+    'F-55: r > C_RHO_MIN ⇒ √((1+r)/(1−r)); otherwise 1.0 (no inflation when r=None).'
     if rho is None or rho <= C_RHO_MIN:
         return 1.0
     return math.sqrt((1.0 + rho) / (1.0 - rho))
 
 
 def propagate_band_sigma(weights_val, sigma_px, rho=None):
-    """逐像素 σ（独立假设）经积分权重传播到 ⟨Fν⟩，再按 F-55 乘 AR(1) 放大。
-
-    weights_val = response.band_integrals 的 ∂⟨Fν⟩/∂F_p；sigma_px 标量或与
-    权重同长数组。返回 (σ_flux, corr_infl)。
-    """
+    "Per-pixel σ (independence assumption) propagated to ⟨Fν⟩ through the integration weights, then inflated by F-55's AR(1) factor. weights_val = response.band_integrals' ∂⟨Fν⟩/∂F_p; sigma_px is a scalar or an array of the same length as the weights. Returns (σ_flux, corr_infl)."
     w = np.asarray(weights_val, dtype=float)
     s = np.broadcast_to(np.asarray(sigma_px, dtype=float), w.shape)
     infl = corr_inflation(rho)
@@ -132,10 +93,7 @@ def propagate_band_sigma(weights_val, sigma_px, rho=None):
 
 
 def cov_syn(weights_list, sigma_px):
-    """F-50：波段协方差 C_syn,ij = Σ_p (∂f_i/∂F_p)(∂f_j/∂F_p) σ_p²（共享像素 ⇒ 非对角）。
-
-    weights_list = [(weights_idx, weights_val), …]（response.band_integrals 的稀疏权重）。
-    """
+    "F-50: band covariance C_syn,ij = Σ_p (∂f_i/∂F_p)(∂f_j/∂F_p) σ_p² (shared pixels ⇒ non-diagonal). weights_list = [(weights_idx, weights_val), …] (response.band_integrals' sparse weights)."
     n = len(weights_list)
     C = np.zeros((n, n), dtype=float)
     w_maps = [dict(zip(np.asarray(idx, dtype=int).tolist(),
@@ -154,24 +112,24 @@ def cov_syn(weights_list, sigma_px):
 
 
 def mag_err_from_flux(flux, sigma_flux):
-    """σ_m = (2.5/ln10)·σ_f/f（线性传播，闭式）。"""
+    'σ_m = (2.5/ln10)·σ_f/f (linear propagation, closed form).'
     return MAG_PER_LN_FLUX * float(sigma_flux) / float(flux)
 
 
-# ─── σ_cal：anchored 的消去/传播规则（F-56） ────────────────────────────
+# σ_cal: anchored's cancellation/propagation rules (F-56)
 
 def delta_m_var_anchored(var_in, leverage_h):
-    """参与锚定的波段：delta_m 方差 = var_in · (1 − h_i)（杠杆收缩，0<h_i<1）。"""
+    'Bands taking part in anchoring: the delta_m variance = var_in · (1 − h_i) (leverage shrinkage, 0<h_i<1).'
     return float(var_in) * (1.0 - float(leverage_h))
 
 
 def mag_err_cal_nonparticipant(sigma_kappa, kappa):
-    """未参与锚定的波段：mag_err_cal = (2.5/ln10)·σ_κ/κ*（完全相关，不消去）。"""
+    'Bands not taking part in anchoring: mag_err_cal = (2.5/ln10)·σ_κ/κ* (fully correlated, does not cancel).'
     return MAG_PER_LN_FLUX * float(sigma_kappa) / float(kappa)
 
 
-# ─── σ_resp：响应口径系统误差的下限（F-57） ─────────────────────────────
+# σ_resp: the lower bound of the response-convention systematic error (F-57)
 
 def sigma_resp_lower_bound(mag_photon, mag_energy):
-    """resp_method='lower_bound'：光子 vs 能量两加权之差的绝对值（下限，非区间）。"""
+    "resp_method='lower_bound': the absolute value of the difference between the photon and energy weightings (a lower bound, not an interval)."
     return abs(float(mag_photon) - float(mag_energy))

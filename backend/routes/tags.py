@@ -1,14 +1,4 @@
-"""
-标签索引表（主 tag / 副 tag 统一登记）
-GET  /api/tags              — 列表（可选 ?kind=main|sub 过滤；公开，首页标签分布说明用）
-POST /api/tags              — 新建（需登录；description 必填）
-PUT  /api/tags/<id>         — 更新名称/说明/颜色（需登录；改名不影响
-                              transients 表存量的 tags/sub_tag 数组，仅改索引表条目）
-POST /api/tags/register     — 内部用：按 [{name, kind}] 幂等登记缺失条目（需登录）
-
-transients 写入（POST/PUT /api/transients）也会自动登记其中出现的未知 tag
-（description 留空，调用 register_tags()），保证索引表覆盖所有在用 tag。
-"""
+'Tag index table (unified registration of primary/secondary tags). GET /api/tags — list (optional ?kind=main|sub filter; public, used by the home tag-distribution note). POST /api/tags — create (login required; description required). PUT /api/tags/<id> — update name/description/color (login required; renaming does not touch the tags/sub_tag arrays already stored in the transients table, only the index entry). POST /api/tags/register — internal: idempotently register missing entries from [{name, kind}] (login required). Transient writes (POST/PUT /api/transients) also auto-register unknown tags appearing in them (description left empty, calling register_tags()), ensuring the index covers every tag in use.'
 from flask import Blueprint, request, jsonify
 from app import get_session, require_auth
 from models import Tag
@@ -19,7 +9,7 @@ TAG_KINDS = ('main', 'sub')
 
 
 def register_tags(sess, names, kind):
-    """把 names 中尚未登记的 tag 幂等写入索引表（description 留空）。只 add，不 commit。"""
+    'Idempotently write tags from names not yet registered into the index table (description left empty). Adds only, does not commit.'
     if kind not in TAG_KINDS:
         return
     seen = set()
@@ -59,7 +49,7 @@ def create_tag():
         return {'error': f'kind must be one of {TAG_KINDS}'}, 400
     description = (body.get('description') or '').strip()
     if not description:
-        return {'error': 'description is required（新建 tag 必须填写文字说明）'}, 400
+        return {'error': 'description is required (a new tag requires a text description)'}, 400
     sess = get_session()
     try:
         existing = sess.query(Tag).filter(Tag.name == name, Tag.kind == kind).first()
@@ -80,11 +70,7 @@ def create_tag():
 @tags_bp.route('/<int:tag_id>', methods=['PUT'])
 @require_auth
 def update_tag(tag_id):
-    """更新 tag 索引条目（name/description/color）。
-
-    改名仅改索引表条目：transients 表存量的 tags/sub_tag 数组里挂的是
-    名称字符串，不会联动修改（存量源上的旧名仍为未登记状态，可重新登记）。
-    """
+    "Update a tag index entry (name/description/color). Renaming only changes the index entry: what hangs in the transients table's stored tags/sub_tag arrays are name strings, which are not updated in sync (old names on existing sources remain unregistered and can be re-registered)."
     body = request.get_json(force=True) or {}
     sess = get_session()
     try:
@@ -94,9 +80,9 @@ def update_tag(tag_id):
         if 'name' in body:
             new_name = (body['name'] or '').strip()
             if not new_name:
-                return {'error': 'name 不能为空'}, 400
+                return {'error': 'name is required.'}, 400
             if len(new_name) > 64:
-                return {'error': 'name 长度不能超过 64 字符'}, 400
+                return {'error': 'name length must not exceed 64 characters'}, 400
             if new_name != tag.name:
                 dup = sess.query(Tag).filter(
                     Tag.name == new_name, Tag.kind == tag.kind,
@@ -120,7 +106,7 @@ def update_tag(tag_id):
 @tags_bp.route('/<int:tag_id>', methods=['DELETE'])
 @require_auth
 def delete_tag(tag_id):
-    """删除索引条目（不影响源上已挂的同名 tag 字符串）"""
+    'Delete an index entry (does not affect same-named tag strings already attached to sources)'
     sess = get_session()
     try:
         tag = sess.query(Tag).filter(Tag.id == tag_id).first()

@@ -64,14 +64,7 @@ def _planck18_distmod(z: float) -> float | None:
 
 
 def compute_mu(spec, catalog: dict | None, entry: dict | None = None) -> dict:
-    """The §4.2 `mu` block for one template.
-
-    `catalog` = {'id', 'redshift', 'gext_distmod'} of the counterpart, or None;
-    `entry` = the library.json record (lets a wizard-built template resolve its
-    own source transient as counterpart).  E-25 semantics: no (usable)
-    counterpart -> `ok: False` with an explicit code; the UI must show
-    "无对照", never 0 (E-25).
-    """
+    'The §4.2 `mu` block for one template. `catalog` = {\'id\', \'redshift\', \'gext_distmod\'} of the counterpart, or None; `entry` = the library.json record (lets a wizard-built template resolve its own source transient as counterpart). E-25 semantics: no (usable) counterpart -> `ok: False` with an explicit code; the UI must show "no reference", never 0 (E-25).'
     dist = spec.distance_obj()
     mu_engine = dist.distance_modulus
     tid = counterpart_of(spec.id, entry)
@@ -82,18 +75,18 @@ def compute_mu(spec, catalog: dict | None, entry: dict | None = None) -> dict:
     }
     if tid is None:
         return {**base, "ok": False, "code": "TL_NO_COUNTERPART",
-                "message": "该模板在库内没有对应源，Δμ 无对照（不是 0）"}
+                "message": 'This template has no corresponding source in the database; Δμ has no reference (not 0)'}
     if catalog is None:
         return {**base, "ok": False, "code": "TL_NO_COUNTERPART",
-                "message": f"库内对应源 {tid} 不存在，Δμ 无对照（不是 0）"}
+                "message": f"The corresponding source {tid} does not exist in the database; Δμ has no reference (not 0)"}
     if catalog.get("lookup_error"):
         return {**base, "ok": False, "code": "TL_NO_COUNTERPART",
-                "message": f"库查询暂不可用，未能与 {tid} 比对 Δμ（不是 0）"}
+                "message": f"Database query temporarily unavailable; could not compare Δμ against {tid} (not 0)"}
     mu_catalog = catalog.get("gext_distmod")
     if mu_catalog is None:
         # CA-12 family: the counterpart record exists but carries no usable mu.
         return {**base, "ok": False, "code": "TL_NO_COUNTERPART",
-                "message": f"库内对应源 {tid} 缺 gext_distmod，Δμ 无对照（不是 0）"}
+                "message": f"The corresponding source {tid} in the database lacks gext_distmod; Δμ has no reference (not 0)"}
     mu_catalog = float(mu_catalog)
     delta = mu_engine - mu_catalog
 
@@ -103,31 +96,28 @@ def compute_mu(spec, catalog: dict | None, entry: dict | None = None) -> dict:
     # ① a non-cosmological declared distance vs the catalogue's distmod(z).
     if dist.kind != "cosmological":
         d_pc = 10.0 ** ((mu_catalog + 5.0) / 5.0)
-        causes.append({"cause": "距离来源不同",
-                       "detail": f"引擎 distance.kind={dist.kind}"
-                                 f"（d_L={dist.d_L_Mpc:.2f} Mpc）vs 库 gext_distmod="
-                                 f"Planck18.distmod(z)（反解 {d_pc / 1e6:.2f} Mpc）"})
+        causes.append({"cause": 'Distance sources differ',
+                       "detail": f"Engine distance.kind={dist.kind} (d_L={dist.d_L_Mpc:.2f} Mpc) vs database gext_distmod=Planck18.distmod(z) (inverted to {d_pc / 1000000.0:.2f} Mpc)"})
     # ② the template's z and the catalogue's z differ.
     z_cat = catalog.get("redshift")
     if z_cat is not None and abs(float(z_cat) - spec.z) > 1e-6:  # C_SAME_Z_TOL
         d1, d2 = _planck18_distmod(spec.z), _planck18_distmod(float(z_cat))
         diff = None if (d1 is None or d2 is None) else round(d1 - d2, 4)
-        causes.append({"cause": "z 值不同",
-                       "detail": f"模板 z={spec.z:g} vs 库 z={float(z_cat):g}"
-                                 f"（Planck18.distmod 差 {diff} mag）"})
+        causes.append({"cause": 'z values differ',
+                       "detail": f"Template z={spec.z:g} vs database z={float(z_cat):g} (Planck18.distmod differs by {diff} mag)"})
     # ③+④: a cosmological distance folds the CMB frame term into one line
-    # ("350 km/s + ③, 合成一行" -- F-46); ③ stands alone only for a
+    # ("350 km/s + ③, composed into one line" — F-46); ③ stands alone only for a
     # non-cosmological distance that still declares a line-of-sight position.
     if dist.kind == "cosmological":
-        detail = "宇宙学距离口径（350 km/s 本征速度项"
+        detail = 'Cosmological-distance methodology (350 km/s peculiar-velocity term'
         if has_pos:
-            detail += f" + CMB 参考系，z_cmb={z_cmb:.7f}"
-        causes.append({"cause": "口径项", "detail": detail + "）"})
+            detail += f"+ CMB reference frame, z_cmb={z_cmb:.7f}"
+        causes.append({"cause": 'Methodology term', "detail": detail + "）"})
     elif has_pos:
-        causes.append({"cause": "参考系项",
-                       "detail": f"CMB 参考系改正：z_cmb − z_helio = {z_cmb - spec.z:+.6f}"})
+        causes.append({"cause": 'Reference-frame term',
+                       "detail": f"CMB reference-frame correction: z_cmb − z_helio = {z_cmb - spec.z:+.6f}"})
 
-    primary = causes[0] if causes else {"cause": "未归因", "detail": ""}
+    primary = causes[0] if causes else {"cause": 'Unattributed', "detail": ""}
     out = {
         **base,
         "ok": True,

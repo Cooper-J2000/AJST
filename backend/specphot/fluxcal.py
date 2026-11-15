@@ -1,15 +1,4 @@
-"""specphot S1-c：定标模式判定（F-13/14）+ anchored 流量空间闭式解（式 6–8）+ AnchorSet。
-
-纪律（02 §3.3）：
-  - 双键交叉：uncal_kind 必须同时读 flux_type 与 u_fluxes（文件侧，绝不读 extra_data，
-    T-54 读侧半段已在 reader 钉死）；表外值宁判 contradictory 并回显原值，不猜（F-13）。
-  - direct 两道量级闸门：第一道 median(|F|)（V-17，先于配对）；第二道用实测点交叉，
-    选带规则闭序——可配对点数最多者、并列取 λ 最小者（F-14，T-37）。
-  - anchored 在**流量空间**求单一缩放因子（式 6–8，禁止星等空间取均值，F-11）；
-    缩放方向固定 scales_spectrum：F_谱 ← κ*·F_谱，mag = m_syn − 2.5·log10 κ*（F-49）。
-  - 波段协方差 C 不可假设对角（F-50）：cond > C_COND_MAX 改 pinv 并回显
-    s_anchor.cov_method ∈ {chol, pinv}（与顶层 cov_method 词表不同轴，禁止互写）。
-"""
+"specphot S1-c: the calibration-mode verdict (F-13/14) + anchored's flux-space closed-form solution (Eqs. 6–8) + AnchorSet. Discipline (02 §3.3): - The dual-key cross-check: uncal_kind must read both flux_type and u_fluxes (the file side, never extra_data; T-54's read-side half is already pinned in reader); off-table values prefer judging contradictory and echoing the originals over guessing (F-13). - direct's two magnitude gates: the first median(|F|) (V-17, before pairing); the second crosses with the measured points, with the band-selection rule in closed order — the most pairable points, ties by the smallest λ (F-14, T-37). - anchored solves a single scale factor in **flux space** (Eqs. 6–8; taking a mean in magnitude space is forbidden, F-11); the scaling direction is fixed to scales_spectrum: F_spectrum ← κ*·F_spectrum, mag = m_syn − 2.5·log10 κ* (F-49). - The band covariance C cannot be assumed diagonal (F-50): with cond > C_COND_MAX switch to pinv and echo s_anchor.cov_method ∈ {chol, pinv} (a different axis from the top-level cov_method vocabulary; writing one into the other is forbidden)."
 import math
 
 import numpy as np
@@ -31,18 +20,13 @@ def _norm(v):
 
 
 def classify_flux_calibration(flux_type, u_fluxes, source='catalog'):
-    """F-13 双键判定 → uncal_kind ∈ {absolute, uncalibrated, contradictory, unknown}。
-
-    source='upload' 时 flux_unit 头键充当 u_fluxes、flux_type 视为缺失：
-    (缺失, 绝对单位) 才可判 absolute；catalog 路径必须两键一致支持才判 absolute
-    （etl.py:358 默认会把未定标谱标成 absolute ⇒ 单键标签不可信）。
-    """
+    "F-13's dual-key verdict → uncal_kind ∈ {absolute, uncalibrated, contradictory, unknown}. With source='upload', the flux_unit header key stands in for u_fluxes and flux_type is treated as missing: only (missing, absolute unit) can be judged absolute; the catalog path must have both keys consistent to judge absolute (etl.py:358 defaults to labeling uncalibrated spectra as absolute ⇒ single-key labels are untrustworthy)."
     ft, uf = _norm(flux_type), _norm(u_fluxes)
     raw = {'flux_type': flux_type, 'u_fluxes': u_fluxes}
     warnings = []
     if (ft is not None and ft != 'absolute') or \
             (uf is not None and uf not in _ABS_UNITS and uf != 'uncalibrated'):
-        kind = 'contradictory'   # 表外值（含同义写法），宁判矛盾不猜
+        kind = 'contradictory'   # Off-table values (including synonymous spellings): prefer judging contradictory over guessing
     elif ft == 'absolute' and uf in _ABS_UNITS:
         kind = 'absolute'
     elif ft == 'absolute' and uf == 'uncalibrated':
@@ -52,24 +36,20 @@ def classify_flux_calibration(flux_type, u_fluxes, source='catalog'):
     elif source == 'upload' and ft is None and uf in _ABS_UNITS:
         kind = 'absolute'
     else:
-        kind = 'unknown'         # 单键绝对单位 / 双键皆缺 / 仅 flux_type=absolute
+        kind = 'unknown'         # A single absolute-unit key / both keys missing / only flux_type=absolute
     if kind == 'contradictory':
         warnings.append(_warn(
-            'CA-03', f'定标标签矛盾或表外值（flux_type={flux_type!r}, '
-                     f'u_fluxes={u_fluxes!r}），已降级 anchored/model'))
+            'CA-03', f"Calibration labels contradictory or off-list (flux_type={flux_type!r}, u_fluxes={u_fluxes!r}); downgraded to anchored/model"))
     return {'uncal_kind': kind, 'warnings': warnings, 'raw': raw}
 
 
 def first_gate_suspect(flux_median_cgs):
-    """F-14 第一道量级闸门（V-17，先于配对）：median(|F|) 落在高簇 ⇒ 量级不可信。"""
+    "F-14's first magnitude gate (V-17, before pairing): median(|F|) landing in the high cluster ⇒ the magnitude is untrustworthy."
     return flux_median_cgs is not None and float(flux_median_cgs) > C_FLUX_MEDIAN_MAX_CGS
 
 
 def pick_mag_sanity_band(candidates):
-    """F-14 第二道闸门的闭序选带：可配对点数最多者，并列取 λ 最小者。
-
-    candidates = [{'band', 'n_pairable', 'lambda_pivot_aa'}, …]；空 ⇒ None。
-    """
+    "F-14's second gate's closed-order band selection: the band with the most pairable points, ties broken by the smallest λ. candidates = [{'band', 'n_pairable', 'lambda_pivot_aa'}, …]; empty ⇒ None."
     if not candidates:
         return None
     return min(candidates,
@@ -78,24 +58,16 @@ def pick_mag_sanity_band(candidates):
 
 def resolve_mode(mode_requested, uncal_kind, *, flux_scale_suspect=False,
                  anchors_available=0, model_available=False):
-    """模式裁决。显式 direct 不过闸 ⇒ 硬拒 E-03（F-14，不静默降级）；auto 按
-    direct → anchored → model 顺序判并回显实际模式（§3.3 表）。
-
-    model 通路（P2 切片 2b）：model_available=True 表示请求携带了通过 Q-9/Q-34
-    校验的 use_model（S2 拟合结果）⇒ mode='model' 或 auto 落到 model 时生效；
-    否则保持 E-13（501 phase='P2'，无 S2 拟合的路径不开放）。"""
+    "Mode adjudication. Explicit direct failing the gate ⇒ hard refusal E-03 (F-14, no silent downgrade); auto judges in the direct → anchored → model order and echoes the actual mode (the §3.3 table). The model path (P2 slice 2b): model_available=True means the request carried a use_model (the S2 fit result) that passed Q-9/Q-34 validation ⇒ effective when mode='model' or auto falls to model; otherwise E-13 remains (501 phase='P2', the path without an S2 fit stays closed)."
     if mode_requested not in _MODES:
-        raise SpecLoadError('E-14', f"mode 只能是 {'/'.join(_MODES)}，"
-                                    f"收到 {mode_requested!r}", reason='bad_enum')
+        raise SpecLoadError('E-14', f"mode can only be {'/'.join(_MODES)}, got {mode_requested!r}", reason='bad_enum')
     direct_ok = uncal_kind == 'absolute' and not flux_scale_suspect
     if mode_requested == 'direct':
         if uncal_kind != 'absolute':
-            raise SpecLoadError('E-03', f'谱定标标签不是绝对流量（uncal_kind='
-                                        f'{uncal_kind}），direct 不可用',
+            raise SpecLoadError('E-03', f"The spectrum calibration label is not absolute flux (uncal_kind={uncal_kind}); direct is unavailable",
                                 reason='label_not_absolute')
         if flux_scale_suspect:
-            raise SpecLoadError('E-03', '流量量级与绝对定标标签不符'
-                                        '（median(|F|) 落在高簇或 |Δm| 超窗）',
+            raise SpecLoadError('E-03', 'The flux scale does not match the absolute calibration label (median(|F|) falls in the high cluster or |Δm| is outside the window)',
                                 reason='flux_scale_suspect')
         return {'mode_effective': 'direct', 'warnings': []}
     if mode_requested == 'auto':
@@ -106,36 +78,29 @@ def resolve_mode(mode_requested, uncal_kind, *, flux_scale_suspect=False,
         elif model_available:
             mode_requested = 'model'
         else:
-            # auto 无路可走：以前落到 model 报 E-13 feature_disabled（501），
-            # 文案还是期次闸门措辞，用户无从行动。改为 E-10/409 指明可行下一步。
-            raise SpecLoadError('E-10', 'auto 定标无可用路径：谱非绝对流量（或流量'
-                                '量级不可信）、无可配对实测锚点、也未携带 S2 '
-                                'use_model——可手加锚点或先做 S2 连续谱拟合',
+            # auto has nowhere to go: falling through to model raised E-13 feature_disabled (501),
+            # with copy still in phase-gate wording, leaving the user nothing to do. Changed to E-10/409 stating the viable next step.
+            raise SpecLoadError('E-10', 'No available path for auto calibration: the spectrum is not absolute flux (or its flux scale is untrustworthy), there are no pairable measured anchors, and it does not carry S2 use_model either — add anchors manually or run the S2 continuum fit first',
                                 status=409, reason='auto_no_calibration_path')
     if mode_requested == 'anchored':
         if anchors_available < 1:
-            raise SpecLoadError('E-10', '无可配对实测点，anchored 需要至少 1 个锚点',
+            raise SpecLoadError('E-10', 'No pairable measured points; anchored requires at least 1 anchor',
                                 status=409)
         return {'mode_effective': 'anchored', 'warnings': []}
-    # model：§3.3 model 行——用 S2 模型曲线代替观测谱；无 use_model ⇒ 未开放
+    # model: §3.3's model row — replace the observed spectrum with the S2 model curve; without use_model ⇒ not opened
     if not model_available:
-        raise SpecLoadError('E-13', 'model 定标需携带 use_model（S2 拟合结果）',
+        raise SpecLoadError('E-13', 'model calibration requires use_model (the S2 fit results)',
                             details={'phase': 'P2'})
     return {'mode_effective': 'model', 'warnings': []}
 
 
 class AnchorSet:
-    """F-78：锚点行集（源表行 origin='catalog' 与手加行 origin='manual' 同权但可辨）。
-
-    行结构：{band, mag, mag_system='AB', mjd=None, mag_err=None, anchor_origin,
-             note='', used=True}。T-42：同波段两行（任意来源组合）⇒ E-14 且列出冲突两行
-    （附加字段 band_conflict/conflict_rows）；取消勾选的行不进 n_bands_used。
-    """
+    "F-78: the anchor row set (catalog-table rows with origin='catalog' and manually added rows with origin='manual' are equally weighted but distinguishable). Row structure: {band, mag, mag_system='AB', mjd=None, mag_err=None, anchor_origin, note='', used=True}. T-42: two rows in the same band (any source combination) ⇒ E-14 and both conflicting rows are listed (the extra fields band_conflict/conflict_rows); unchecked rows do not enter n_bands_used."
 
     def __init__(self, rows):
         rows = list(rows or [])
         if len(rows) > C_MAX_ANCHORS:
-            raise SpecLoadError('E-14', f'锚点行 {len(rows)} 超过上限 {C_MAX_ANCHORS}',
+            raise SpecLoadError('E-14', f"The number of anchor rows {len(rows)} exceeds the upper limit {C_MAX_ANCHORS}",
                                 reason='anchor_set_invalid')
         self.rows = []
         for i, r in enumerate(rows):
@@ -146,11 +111,10 @@ class AnchorSet:
             row.setdefault('note', '')
             row.setdefault('used', True)
             if row.get('anchor_origin') not in ('catalog', 'manual'):
-                raise SpecLoadError('E-14', f'锚点行 {i} 缺 anchor_origin'
-                                            "（catalog/manual）",
+                raise SpecLoadError('E-14', f"Anchor row {i} is missing anchor_origin (catalog/manual)",
                                     reason='anchor_set_invalid')
             if row.get('mag') is None or row.get('band') in (None, ''):
-                raise SpecLoadError('E-14', f'锚点行 {i} 缺 band/mag',
+                raise SpecLoadError('E-14', f"Anchor row {i} is missing band/mag",
                                     reason='anchor_set_invalid')
             self.rows.append(row)
         seen = {}
@@ -158,7 +122,7 @@ class AnchorSet:
             b = row['band']
             if b in seen:
                 raise SpecLoadError(
-                    'E-14', f"波段 {b} 有两行锚点（同波段冲突）",
+                    'E-14', f"Band {b} has two anchor rows (conflict within the same band)",
                     reason='anchor_set_invalid',
                     details={'band_conflict': True,
                              'conflict_rows': [seen[b], row]})
@@ -172,49 +136,40 @@ class AnchorSet:
 
 
 def anchor_mag_to_fnu_cgs(mag, mag_system='AB', vega2ab=None):
-    """锚点星等 → Fν[cgs]。F-9 三态：Vega 的 vega2ab 为 None ⇒ E-08；恰为 0.0 ⇒
-    仍算但挂 CA-01（可能是缺省值）；F-48/F-10：ST 在 P1 一律 E-08。"""
+    "Anchor magnitudes → Fν[cgs]. F-9's three states: Vega with vega2ab None ⇒ E-08; exactly 0.0 ⇒ still computed but with CA-01 (possibly a default value); F-48/F-10: ST is always E-08 at P1."
     warnings = []
     if mag_system == 'AB':
         m_ab = float(mag)
     elif mag_system == 'Vega':
         if vega2ab is None:
-            raise SpecLoadError('E-08', '该波段未登记 vega2ab，无法换算 Vega 星等',
+            raise SpecLoadError('E-08', 'vega2ab is not registered for this band; Vega magnitudes cannot be converted',
                                 reason='vega_unavailable')
         if float(vega2ab) == 0.0:
-            warnings.append(_warn('CA-01', '该波段 vega2ab 登记值为 0.0'
-                                           '（可能是缺省值，见展开卡）'))
+            warnings.append(_warn('CA-01', 'The registered vega2ab value for this band is 0.0 (possibly a default value; see the expanded card)'))
         m_ab = float(mag) + float(vega2ab)
     elif mag_system == 'ST':
-        raise SpecLoadError('E-08', 'ST 星等制需要库内没有的 Vega 参考谱（P1 禁用）',
+        raise SpecLoadError('E-08', 'The ST magnitude system requires Vega reference spectra that the library does not have (disabled in P1)',
                             reason='st_unavailable')
     else:
-        raise SpecLoadError('E-14', f"mag_system 只能是 AB/ST/Vega，"
-                                    f"收到 {mag_system!r}", reason='bad_enum')
+        raise SpecLoadError('E-14', f"mag_system can only be AB/ST/Vega, got {mag_system!r}", reason='bad_enum')
     return 10.0 ** (-0.4 * (m_ab + C_AB_ZERO)), warnings
 
 
 def anchored_mag(m_syn, kappa):
-    """F-49：方向固定 scales_spectrum ⇒ mag = m_syn − 2.5·log10 κ*。"""
+    'F-49: the direction is fixed to scales_spectrum ⇒ mag = m_syn − 2.5·log10 κ*.'
     return float(m_syn) - 2.5 * math.log10(float(kappa))
 
 
 def anchored_fit(f, g, C):
-    """式 (6)–(8)：流量空间 GLS 闭式解。f = 合成流量，g = 实测流量，C = C_obs ⊕ C_syn。
-
-    返回 s_anchor 键集：value/direction/sigma/sigma_infl/chi2/dof/n_bands_used/
-    fit_space/cov_method/infl/leverage。n < 2 ⇒ chi2=None + CA-14（F-12）；
-    χ²/dof > 1 ⇒ infl = sqrt(χ²/dof)，σ_κ 与 σ_κ·infl 两个都列（F-51）。
-    leverage h_i = f_i·(C⁻¹f)_i/(fᵀC⁻¹f)（F-56 的消去因子来源）。
-    """
+    "Equations (6)–(8): the closed-form GLS solution in flux space. f = synthetic flux, g = measured flux, C = C_obs ⊕ C_syn. Returns s_anchor's key set: value/direction/sigma/sigma_infl/chi2/dof/n_bands_used/fit_space/cov_method/infl/leverage. n < 2 ⇒ chi2=None + CA-14 (F-12); χ²/dof > 1 ⇒ infl = sqrt(χ²/dof), and both σ_κ and σ_κ·infl are listed (F-51). leverage h_i = f_i·(C⁻¹f)_i/(fᵀC⁻¹f) (the source of F-56's cancellation factor)."
     f = np.asarray(f, dtype=float)
     g = np.asarray(g, dtype=float)
     C = np.asarray(C, dtype=float)
     n = int(f.size)
     warnings = []
     if n == 0:
-        # 空锚点集（如锚点波段全被行级 E-04 丢弃）⇒ 干净 409，不进 LinAlgError 500
-        raise SpecLoadError('E-10', '锚点集为空：所有锚点波段均未出结果，anchored 无从进行',
+        # An empty anchor set (e.g. all anchor bands dropped by row-level E-04) ⇒ a clean 409, never reaching a LinAlgError 500
+        raise SpecLoadError('E-10', 'The anchor set is empty: no anchor band produced a result, so anchored cannot proceed',
                             status=409)
     if float(np.linalg.cond(C)) > C_COND_MAX:
         c_inv = np.linalg.pinv(C)
@@ -229,17 +184,16 @@ def anchored_fit(f, g, C):
         cov_method = 'chol'
     a = float(f @ c_inv_f)
     if not math.isfinite(a) or a <= 0.0:
-        # C 奇异到 f·C⁻¹f=0（如 σ_obs 与 σ_syn 同时不可用）⇒ 锚定方程退化，
-        # 干净拒绝而非 ZeroDivisionError（A-3：显式错误响应）
-        raise SpecLoadError('E-10', '锚定方程退化：锚点行的 σ_obs 与谱噪声 σ_syn '
-                                    '同时不可用，C 奇异，锚定无法进行',
+        # C singular to f·C⁻¹f=0 (e.g. both σ_obs and σ_syn unavailable) ⇒ the anchoring equation is degenerate,
+        # refused cleanly rather than raising ZeroDivisionError (A-3: explicit error responses)
+        raise SpecLoadError('E-10', "The anchoring equations are degenerate: both the anchor rows' σ_obs and the spectrum noise σ_syn are unavailable, C is singular, and anchoring cannot proceed",
                             status=409)
     kappa = float(f @ c_inv_g) / a
     sigma = a ** -0.5
     resid = g - kappa * f
     if n < 2:
         chi2, dof = None, 0
-        warnings.append(_warn('CA-14', '单波段锚定：无一致性可检验（chi2_anchor=null）'))
+        warnings.append(_warn('CA-14', 'Single-band anchoring: no consistency to check (chi2_anchor=null)'))
     else:
         c_inv_r = (c_inv @ resid) if cov_method == 'pinv' \
             else scipy.linalg.cho_solve(cho, resid)

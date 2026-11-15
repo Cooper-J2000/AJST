@@ -1,23 +1,4 @@
-"""SED 拟合异步任务系统（克隆 fitting/jobs.py 模式）。
-
-- 单 worker 线程池串行执行；任务记录落在 fitting_results 表：
-    model_name  = 'sed_<model>'（sed_powerlaw_dust / sed_powerlaw_2seg /
-                  sed_powerlaw_3seg / sed_blackbody / sed_2blackbody /
-                  sed_bb_powerlaw / sed_blackbody_series；不含冒号，
-                  不串入 fitting/hostfit 列表）
-    parameters  = 最大似然参数 {名: {v, err}}（series 模式为汇总信息）
-    chi_squared = chi2_min（未除 dof；series 模式为 None）
-    extra_data  = {engine: 'sed_mcmc', model, config, status, error, runtime_s,
-                   dof, bic, aic, warnings, files, epochs, lambda_coverage,
-                   created_by}
-- 产物文件存 backend/fitting_store/<transient_id>/sed_<job_id>/。
-- custom_mcmc / VegasAfterglow 为可选依赖，一律在 worker 内惰性 import，
-  保证 build/epochs 等同步端点在无拟合依赖的环境中仍可用。
-- 任务中断（2026-09-13）：create_job 时在 _cancel_events 注册 threading.Event；
-  stop_job 置位并立即把状态写为 interrupted（不续算、产物保留）；worker
-  开跑前与写 done 前各查一次，series 模式每个历元开始前也查；run_mcmc 内
-  每步检查（协程式取消）；任务终结后弹出注册表条目。
-"""
+"The SED fitting asynchronous job system (cloning fitting/jobs.py's pattern). - A single-worker thread pool executes serially; job records land in the fitting_results table: model_name = 'sed_<model>' (sed_powerlaw_dust / sed_powerlaw_2seg / sed_powerlaw_3seg / sed_blackbody / sed_2blackbody / sed_bb_powerlaw / sed_blackbody_series; no colons, so nothing mixes into the fitting/hostfit lists), parameters = the maximum-likelihood parameters {name: {v, err}} (summary info in series mode), chi_squared = chi2_min (not divided by dof; None in series mode), extra_data = {engine: 'sed_mcmc', model, config, status, error, runtime_s, dof, bic, aic, warnings, files, epochs, lambda_coverage, created_by}. - Product files are stored under backend/fitting_store/<transient_id>/sed_<job_id>/. - custom_mcmc / VegasAfterglow are optional dependencies, always imported lazily inside the worker, so synchronous endpoints like build/epochs stay usable in environments without fitting dependencies. - Job interruption (2026-09-13): create_job registers a threading.Event in _cancel_events; stop_job sets it and immediately writes the status as interrupted (no further computation, products kept); the worker checks once before starting and once before writing done, series mode also checks before each epoch starts, and run_mcmc checks every step (coroutine-style cancellation); the registry entry is popped when the job terminates."
 import json
 import math
 import os
@@ -38,10 +19,10 @@ from sedfit import models as sed_models
 _STORE_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            'fitting_store')
 
-# 单 worker 串行队列
+# The single-worker serial queue
 _pool = ThreadPoolExecutor(max_workers=1)
 
-# 任务中断注册表：job_id → threading.Event（create_job 注册，任务终结弹出）
+# The job-interrupt registry: job_id → threading.Event (registered by create_job, popped when the job terminates)
 _cancel_events = {}
 _cancel_lock = threading.Lock()
 
@@ -55,7 +36,7 @@ def job_dir(transient_id, job_id):
 
 
 def _set_status(sess, row, status, **extra):
-    """更新 extra_data（JSONB 需整体重赋值才会被跟踪）"""
+    'Update extra_data (JSONB needs full reassignment to be tracked)'
     ed = dict(row.extra_data or {})
     ed['status'] = status
     ed.update(extra)
@@ -64,7 +45,7 @@ def _set_status(sess, row, status, **extra):
 
 
 def create_job(transient_id, model_key, config, warnings=None, created_by=None):
-    """建任务（pending）并入队，返回任务 id。调用方需已完成校验。"""
+    'Create the job (pending) and enqueue it, returning the job id. The caller must have completed validation.'
     config = dict(config or {})
     config['model'] = model_key
     sess = get_session()
@@ -98,17 +79,13 @@ def create_job(transient_id, model_key, config, warnings=None, created_by=None):
 
 
 def _pop_cancel_event(job_id):
-    """任务终结后弹出中断注册表条目"""
+    'Pop the interrupt registry entry after a job terminates'
     with _cancel_lock:
         _cancel_events.pop(job_id, None)
 
 
 def stop_job(job_id):
-    """用户中断：行存在且状态 pending/running → 置位中断标志并立即把状态写为
-    interrupted（协程式取消：采样循环随后自行退出，不续算、产物文件保留）。
-    返回 True 表示已中断；行不存在或状态非 pending/running 返回 False。
-    行读-改-写用 FOR UPDATE 行锁串行化，与 worker 写 done 互斥
-    （先 interrupted 后 done 覆盖不可能）。"""
+    "User interrupt: if the row exists and its status is pending/running → set the interrupt flag and immediately write the status as interrupted (coroutine-style cancellation: the sampling loop exits on its own afterwards, no further computation, product files kept). Returns True if interrupted; returns False if the row does not exist or its status is not pending/running. The row's read-modify-write is serialized with a FOR UPDATE row lock, mutually exclusive with the worker's done write (interrupted-then-done overwriting is impossible)."
     with _cancel_lock:
         ev = _cancel_events.get(job_id)
     sess = get_session()
@@ -120,15 +97,14 @@ def stop_job(job_id):
             return False
         if ev is not None:
             ev.set()
-        _set_status(sess, row, 'interrupted', error='用户手动中断')
+        _set_status(sess, row, 'interrupted', error='interrupted by user')
         return True
     finally:
         sess.close()
 
 
 def _update_status(job_id, status, **extra):
-    """用全新 session 更新任务状态（短 session 模式：不在 MCMC 期间持有连接）。
-    行锁串行化（与 stop_job 互斥），避免写 done 与写 interrupted 竞态。"""
+    'Update job status with a fresh session (short-session mode: no connection held during MCMC). Row-lock serialization (mutually exclusive with stop_job), avoiding a race between writing done and writing interrupted.'
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id, with_for_update=True)
@@ -139,7 +115,7 @@ def _update_status(job_id, status, **extra):
 
 
 def _fail_job(job_id, err):
-    """失败回写：全新 session 写 failed；再失败则兜底写 interrupted"""
+    'Failure write-back: a fresh session writes failed; on failure again, fall back to writing interrupted'
     try:
         _update_status(job_id, 'failed', error=err)
         return
@@ -152,14 +128,10 @@ def _fail_job(job_id, err):
         pass
 
 
-# ─── 数据组装与模型包装 ───
+# Data assembly and model wrapping
 
 def _build_dataframe(sed):
-    """SED 点 → custom_mcmc 约定的 DataFrame。
-
-    列 t_sec/nu_hz/band_label/f_nu_cgs/f_nu_err_cgs/weights/upperlimit；
-    单历元拟合 t_sec 全填 t_sel 秒；上限点编码 f=0、err=上限值（单侧罚内置）。
-    """
+    'SED points → the DataFrame agreed by custom_mcmc. Columns t_sec/nu_hz/band_label/f_nu_cgs/f_nu_err_cgs/weights/upperlimit; for single-epoch fitting, t_sec is filled with t_sel seconds throughout; upper-limit points are encoded as f=0, err=the upper-limit value (one-sided penalty built in).'
     import pandas as pd
 
     t_sec = float(sed['t_sel']) * 86400.0
@@ -177,7 +149,7 @@ def _build_dataframe(sed):
 
 
 def _bandpass_map(sess, sed):
-    """各波段有效频率 → filters 表透过率曲线（有缓存的波段才收）"""
+    "Per-band effective frequencies → the filters table's transmission curves (only bands with a cache are collected)"
     filters = {f.id: f for f in sess.query(FilterDef).all()}
     bp = {}
     for p in sed['points']:
@@ -192,16 +164,13 @@ def _bandpass_map(sess, sed):
 
 
 def _wrap_model_flux(model, mcfg, bp_map):
-    """把模型包成 custom_mcmc 的 (params, t, nu) 形式；可选通带综合。
-
-    有透过率缓存的波段用 ∫Fν·T dlnν/∫T dlnν 合成（宽通带下比有效波长
-    直接求值更公平）；无缓存波段直接用有效频率处值。"""
+    "Wrap the model into custom_mcmc's (params, t, nu) form; optional passband integration. Bands with a transmission cache are synthesized with ∫Fν·T dlnν/∫T dlnν (fairer than direct evaluation at the effective wavelength for wide passbands); bands without a cache are evaluated directly at the effective frequency."
     def base(params, t, nu):
         return model.model_flux(params, t, nu, mcfg)
 
     if not bp_map:
         return base
-    # 每个波段预生成覆盖通带的模型网格（ν 范围取透过率曲线两端）
+    # Each band pre-generates a model grid covering its passband (the ν range takes the transmission curve's two ends)
     grids = {}
     for nu_eff, tr in bp_map.items():
         wl = [w for w in tr['wl'] if w and w > 0]
@@ -225,7 +194,7 @@ def _wrap_model_flux(model, mcfg, bp_map):
 
 
 def _jsonable(obj):
-    """numpy 标量/数组 → Python 原生类型（JSONB 列与 json.dump 用）"""
+    'numpy scalars/arrays → Python native types (for JSONB columns and json.dump)'
     if isinstance(obj, dict):
         return {k: _jsonable(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -238,8 +207,8 @@ def _jsonable(obj):
 
 
 def _posterior_summary(flat, flat_logp, defs):
-    """后验中值 ±1σ（16/84 分位）与最大似然参数（物理空间）"""
-    from VegasAfterglow import Scale  # 惰性 import（worker 内调用）
+    'Posterior median ±1σ (16/84 quantiles) and maximum-likelihood parameters (physical space)'
+    from VegasAfterglow import Scale  # Lazy import (called inside the worker)
 
     out = {}
     ml_theta = flat[int(np.argmax(flat_logp))]
@@ -253,13 +222,11 @@ def _posterior_summary(flat, flat_logp, defs):
     return out
 
 
-# ─── 绘图 ───
+# Plotting
 
 def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
               config, outpath):
-    """log-log SED 图：数据点+误差棒+上限箭头+最佳模型线+68% 可信带+残差子图。
-
-    MW/LMC 律（含 2175 Å bump）时在观测系 bump 窗口画高亮带。"""
+    'log-log SED plot: data points + error bars + upper-limit arrows + best-model line + 68% credible band + residual subplot. With the MW/LMC law (including the 2175 Å bump), a highlighted band is drawn over the bump window in the observer frame.'
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -271,7 +238,7 @@ def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
     t_grid = np.full_like(grid, sed['t_sel'] * 86400.0)
 
     best = base_flux(ml_params, t_grid, grid) / _MJY_CGS  # → mJy
-    # 68% 可信带：随机抽 ≤200 个后验样本
+    # The 68% credible band: randomly draw ≤200 posterior samples
     from VegasAfterglow import Scale
     rng = np.random.default_rng(0)
     idx = rng.choice(len(flat), size=min(200, len(flat)), replace=False)
@@ -288,7 +255,7 @@ def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
     ax.fill_between(grid, lo_b, hi_b, color='C0', alpha=0.25,
                     label='68% credible band')
     ax.plot(grid, best, color='C0', lw=1.5, label='best-fit model')
-    # 有透过率缓存的波段叠加通带合成模型点（与数据公平比较）
+    # Bands with transmission caches overlay passband-synthesized model points (fairly comparable with the data)
     bp_map = config.get('_bp_map') or {}
     if bp_map:
         bp_nu, bp_f = [], []
@@ -315,7 +282,7 @@ def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
         ax.errorbar([p['nu_hz'] for p in uls], [p['f_mjy'] for p in uls],
                     yerr=[0.25 * p['f_mjy'] for p in uls], fmt='v', color='gray',
                     uplims=True, ms=5, label='upper limits')
-    # 2175 Å bump 窗口高亮（MW/LMC 律，观测系 λ=2175(1+z) Å）
+    # The 2175 Å bump window highlighted (the MW/LMC law, observer-frame λ=2175(1+z) Å)
     law = (config.get('law') or 'smc').lower()
     z = sed.get('z')
     if law in ('mw', 'lmc', 'mw_f99', 'mw_ccm'):
@@ -333,7 +300,7 @@ def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
                  + (f'  z={z:.4g}' if z else '  no z'))
     ax.legend(fontsize=8)
 
-    # 残差子图：χ = (f_obs − f_mod)/σ（上限点不画）
+    # The residual subplot: χ = (f_obs − f_mod)/σ (upper-limit points not drawn)
     if det:
         dn = np.array([p['nu_hz'] for p in det])
         df_ = np.array([p['f_mjy'] for p in det])
@@ -350,7 +317,7 @@ def _plot_sed(sed, model_flux, base_flux, ml_params, flat, flat_logp, defs,
 
 
 def _plot_trl(epoch_rows, z, outpath):
-    """T/R/L(t) 三联图（series 模式）"""
+    'T/R/L(t) triptych (series mode)'
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -384,7 +351,7 @@ def _plot_trl(epoch_rows, z, outpath):
 
 
 def _plot_series(epoch_fits, outpath):
-    """series 模式全历元 SED 叠图（按 log t 着色）"""
+    'Series-mode all-epoch SED overlay (colored by log t)'
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -414,15 +381,11 @@ def _plot_series(epoch_fits, outpath):
     plt.close(fig)
 
 
-# ─── worker：单历元拟合 ───
+# worker: single-epoch fitting
 
 def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
-    """单历元构建 + MCMC 拟合。返回结果 dict（供单历元与 series 复用）。
-
-    cancel_event：可选 threading.Event，用户中断标志（透传 run_mcmc 逐步检查）。
-    模型定义了 constraint 静态方法（如 powerlaw_3seg 的 nu_b1<nu_b2）时
-    作为硬约束传给 run_mcmc。"""
-    from fitting.vegas_unified.custom_mcmc import (  # 惰性 import
+    "Single-epoch build + MCMC fit. Returns the result dict (reused by single-epoch and series). cancel_event: an optional threading.Event, the user-interrupt flag (passed through to run_mcmc's step-by-step check). When the model defines a constraint static method (e.g. nu_b1<nu_b2 for powerlaw_3seg), it is passed to run_mcmc as a hard constraint."
+    from fitting.vegas_unified.custom_mcmc import (  # Lazy import
         run_mcmc, compute_metrics, plot_corner)
 
     t0 = time.time()
@@ -443,10 +406,9 @@ def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
     det = [p for p in sed['points'] if not p['is_ul']]
     det_bands = {p['band'] for p in det}
     if not det:
-        raise ValueError('该历元全部为上限点，拒绝拟合')
+        raise ValueError('This epoch consists entirely of upper-limit points; fit refused')
     if len(det_bands) < 3:
-        raise ValueError(f'有效探测波段不足 3 个（当前 {len(det_bands)} 个），'
-                         '请调整 t_sel/dt 或波段选择')
+        raise ValueError(f"Fewer than 3 valid detection bands (currently {len(det_bands)}); please adjust t_sel/dt or the band selection")
 
     model_key = config['model']
     model = sed_models.MODELS[model_key]
@@ -468,8 +430,8 @@ def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
                 'law': mcfg.get('law', 'smc'), 'version': _VERSION})
 
     n_free = len(defs)
-    # 口径说明：n_data = len(df) 含上限点（单侧罚项也携带信息），
-    # 故 dof = n_data − n_free 在含上限点时略虚高；属有意口径，不改行为
+    # The convention note: n_data = len(df) includes upper-limit points (the one-sided penalty also carries information),
+    # so dof = n_data − n_free runs slightly high when upper limits are included; an intentional convention, behavior unchanged
     metrics = compute_metrics(flat_logp, len(df), n_free)
     post = _posterior_summary(flat, flat_logp, defs)
     ml_params = {k: v['ml'] for k, v in post.items()}
@@ -492,7 +454,7 @@ def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
 
     result = {
         'sed': sed,
-        'params': post,           # 含 median/err/ml
+        'params': post,           # Includes median/err/ml
         'ml_params': ml_params,
         'metrics': metrics,
         'derived': derived,
@@ -510,7 +472,7 @@ def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
             'host_law': mcfg.get('law', 'smc'),
             'rv': mcfg.get('rv_free') and 'free' or (mcfg.get('rv') or 'nominal'),
             'z_assumption': {'z': sed['z'], 'source': sed['z_source']},
-            # window 模式为取数窗口；interp 模式仅作用于上限点纳入范围
+            # In window mode this is the data-fetch window; in interp mode it applies only to the upper-limit inclusion range
             'window_days': [sed['t_sel'] - sed['dt'],
                             sed['t_sel'] + sed['dt']],
             'bandpass_synth': bool(bp_map),
@@ -521,7 +483,7 @@ def _fit_one(transient_id, config, workdir, make_plots=True, cancel_event=None):
 
 
 def _run_single(transient_id, config, workdir, cancel_event=None):
-    """单历元任务：写全部产物并返回写库字段"""
+    'Single-epoch job: write all products and return the fields to persist'
     result, flat, flat_logp, defs, names = _fit_one(
         transient_id, config, workdir, make_plots=True,
         cancel_event=cancel_event)
@@ -566,19 +528,15 @@ def _run_single(transient_id, config, workdir, cancel_event=None):
     }
 
 
-# ─── worker：多历元黑体批量（series） ───
+# worker: the multi-epoch blackbody batch (series)
 
 def _run_series(transient_id, config, workdir, cancel_event=None):
-    """逐历元构建 + 单黑体短 MCMC，汇总 T/R/L(t)。
-
-    config.epochs 为 t_days 列表或 'auto'（suggest_epochs 后对数均取
-    n_epochs 个）；单历元失败记 warning 继续。cancel_event 置位时
-    每个历元开始前抛 McmcInterrupted（历元间中断）。"""
-    from fitting.vegas_unified.custom_mcmc import McmcInterrupted  # 惰性 import
+    "Per-epoch build + single-blackbody short MCMC, summarizing T/R/L(t). config.epochs is a t_days list or 'auto' (after suggest_epochs, take n_epochs log-spaced values); a single-epoch failure is recorded as a warning and the run continues. When cancel_event is set, McmcInterrupted is raised before each epoch starts (interrupts between epochs)."
+    from fitting.vegas_unified.custom_mcmc import McmcInterrupted  # Lazy import
     sess = get_session()
     try:
         t = sess.get(Transient, transient_id)
-        # z 来源与单历元一致：config.z_override 优先于目录值
+        # The z source matches the single epoch: config.z_override over the catalog value
         if config.get('z_override') is not None:
             z = float(config['z_override'])
         elif t is not None and t.redshift:
@@ -595,7 +553,7 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
             ts = sorted(e['t_days'] for e in sugg)
             n_want = int(config.get('n_epochs', 12))
             if len(ts) > n_want:
-                # 对数均匀选取 n_want 个历元
+                # Select n_want epochs log-uniformly
                 targets = np.logspace(np.log10(ts[0]), np.log10(ts[-1]), n_want)
                 sel = sorted({min(ts, key=lambda x: abs(x - tg)) for tg in targets})
                 ts = sel
@@ -604,15 +562,15 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
         sess.close()
     epochs = [float(e) for e in epochs if float(e) > 0]
     if not epochs:
-        raise ValueError('无可用历元（epochs 为空且 auto 建议为空）')
+        raise ValueError('No usable epochs (epochs is empty and the auto suggestion is empty)')
 
     warnings = []
-    epoch_rows = []   # series.csv / trl.png 用
-    epoch_fits = []   # series.png 用
+    epoch_rows = []   # For series.csv / trl.png
+    epoch_fits = []   # For series.png
     subdir = os.path.join(workdir, 'epochs')
     for i, t_days in enumerate(epochs):
         if cancel_event is not None and cancel_event.is_set():
-            raise McmcInterrupted('用户手动中断')
+            raise McmcInterrupted('interrupted by user')
         econfig = dict(config)
         econfig['model'] = 'blackbody'
         econfig['t_sel'] = t_days
@@ -625,8 +583,8 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
                 make_plots=False, cancel_event=cancel_event)
             sed = result['sed']
             post = result['params']
-            # T/R/L 统一取后验中位数（16/84 分位为 1σ），口径一致；
-            # L 不再取 ML 点的 derived 值
+            # T/R/L uniformly take the posterior median (16/84 quantiles as 1σ), one convention;
+            # L no longer takes the ML point's derived value
             row = {
                 't_days': t_days,
                 'T': post['T']['median'], 'T_err': post['T']['err'],
@@ -640,7 +598,7 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
                 'dof': result['metrics']['dof'],
             }
             if 'R' in post:
-                # L 由后验样本传播：L = 4πR²σT⁴，取中位数 ± 16/84 分位
+                # L is propagated from posterior samples: L = 4πR²σT⁴, taking the median ± the 16/84 quantiles
                 from VegasAfterglow import Scale
                 cs = {dd.name: (10.0 ** flat[:, j] if dd.scale == Scale.log
                                 else flat[:, j]) for j, dd in enumerate(defs)}
@@ -649,7 +607,7 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
                 row['L'] = float(p50)
                 row['L_err'] = float((p84 - p16) / 2.0)
             epoch_rows.append(row)
-            # series.png 用的模型曲线
+            # The model curves used by series.png
             nus = np.array([p['nu_hz'] for p in sed['points']])
             grid = np.logspace(np.log10(nus.min() / 3), np.log10(nus.max() * 3),
                                200)
@@ -662,18 +620,18 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
                                'model_grid': (grid.tolist(), curve.tolist())})
             warnings += [f'[t={t_days:.4g} d] {w}' for w in result['warnings']]
         except McmcInterrupted:
-            raise   # 用户中断不是单历元失败，直接中止整个 series
+            raise   # A user interrupt is not a single-epoch failure; abort the whole series directly
         except Exception as e:
-            warnings.append(f'历元 t={t_days:.4g} d 拟合失败，已跳过: {e}')
+            warnings.append(f"Epoch t={t_days:.4g} d failed to fit; skipped: {e}")
             epoch_rows.append({'t_days': t_days, 'T': None, 'T_err': None,
                                'R': None, 'R_err': None, 'L': None, 'L_err': None,
                                'n_bands': None, 'lambda_min_a': None,
                                'lambda_max_a': None, 'chi2': None, 'dof': None,
                                'error': str(e)})
     if not epoch_fits:
-        raise ValueError('全部历元拟合失败')
+        raise ValueError('All epochs failed to fit')
 
-    # series.csv（csv 模块 QUOTE_MINIMAL：字段含逗号/引号/换行时自动加引号）
+    # series.csv (the csv module's QUOTE_MINIMAL: fields with commas/quotes/newlines are quoted automatically)
     import csv as _csv
     with open(os.path.join(workdir, 'series.csv'), 'w', encoding='utf-8',
               newline='') as f:
@@ -714,17 +672,14 @@ def _run_series(transient_id, config, workdir, cancel_event=None):
     }
 
 
-# ─── 任务生命周期 ───
+# Job lifecycle
 
 def _run_job(job_id):
-    """worker：pending → running → done/failed/interrupted（短 session 模式，
-    同 fitting/jobs）。中断：开跑前查 cancel_event（pending 任务可能在队列里
-    已被中断）；运行期间由 run_mcmc/series 历元间协程式响应；写 done 前再查
-    标志与行状态，已中断则不写 done，只合并已存在的产物文件。"""
+    'worker: pending → running → done/failed/interrupted (short-session mode, same as fitting/jobs). Interrupt: check cancel_event before starting (a pending job may already have been interrupted in the queue); during the run, run_mcmc/series respond coroutine-style between epochs; before writing done, check the flag and row status once more — if interrupted, do not write done and only merge the existing product files.'
     try:
         from fitting.vegas_unified.custom_mcmc import McmcInterrupted
     except ImportError:
-        McmcInterrupted = ()   # 拟合依赖缺失：中断分支永不命中（except 空元组）
+        McmcInterrupted = ()   # Fitting dependencies missing: the interrupt branch can never hit (an empty except tuple)
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
@@ -743,30 +698,29 @@ def _run_job(job_id):
         model_key = config.get('model')
         if model_key != sed_models.SERIES_KEY and \
                 model_key not in sed_models.MODELS:
-            raise ValueError(f'未知 SED 模型: {model_key}')
+            raise ValueError(f"Unknown SED model: {model_key}")
         os.makedirs(workdir, exist_ok=True)
         with open(os.path.join(workdir, 'run.log'), 'a', encoding='utf-8') as lf:
-            lf.write(f'任务 {job_id} 开始: model={model_key} '
-                     f'transient={transient_id} config={config}\n')
+            lf.write(f"Job {job_id} started: model={model_key} transient={transient_id} config={config}")
         if ev is not None and ev.is_set():
-            # 排队期间已被用户中断（stop_job 已写 interrupted，此处兜底确认）
-            _update_status(job_id, 'interrupted', error='用户手动中断')
+            # Already user-interrupted while queued (stop_job already wrote interrupted; confirmed here as a backstop)
+            _update_status(job_id, 'interrupted', error='interrupted by user')
             return
         _update_status(job_id, 'running')
         if model_key == sed_models.SERIES_KEY:
             out = _run_series(transient_id, config, workdir, cancel_event=ev)
         else:
             out = _run_single(transient_id, config, workdir, cancel_event=ev)
-        # run.log 始终登记（写入于任务开始处）
+        # run.log is always registered (written where the job starts)
         if os.path.exists(os.path.join(workdir, 'run.log')):
             out['extra'].setdefault('files', {})['log'] = 'run.log'
         sess = get_session()
         try:
-            # 行锁串行化：与 stop_job 的 interrupted 回写互斥
+            # Row-lock serialization: mutually exclusive with stop_job's interrupted write-back
             row = sess.get(FittingResult, job_id, with_for_update=True)
             if row is None:
                 return
-            # 写 done 前再查中断：保留 interrupted 状态，只合并产物文件
+            # Check the interrupt again before writing done: keep the interrupted status and only merge the product files
             if (ev is not None and ev.is_set()) or \
                     (row.extra_data or {}).get('status') == 'interrupted':
                 ed_now = dict(row.extra_data or {})
@@ -782,11 +736,11 @@ def _run_job(job_id):
         finally:
             sess.close()
     except McmcInterrupted as e:
-        # 用户中断：不追加失败 traceback，run.log 只记一行
+        # User interrupt: no failure traceback appended; run.log gets a single line
         os.makedirs(workdir, exist_ok=True)
         with open(os.path.join(workdir, 'run.log'), 'a', encoding='utf-8') as lf:
             lf.write('\n===== 任务被用户中断 =====\n')
-        _update_status(job_id, 'interrupted', error=str(e) or '用户手动中断')
+        _update_status(job_id, 'interrupted', error=str(e) or 'interrupted by user')
     except Exception as e:
         os.makedirs(workdir, exist_ok=True)
         with open(os.path.join(workdir, 'run.log'), 'a', encoding='utf-8') as lf:
@@ -797,7 +751,7 @@ def _run_job(job_id):
 
 
 def mark_interrupted():
-    """服务启动时调用：残留的 running/pending sed_* 任务标记 interrupted"""
+    'Called at service startup: leftover running/pending sed_* jobs are marked interrupted'
     sess = get_session()
     try:
         n = 0
@@ -808,7 +762,7 @@ def mark_interrupted():
             if ed.get('status') in ('running', 'pending'):
                 ed = dict(ed)
                 ed['status'] = 'interrupted'
-                ed['error'] = ed.get('error') or '服务重启，任务中断'
+                ed['error'] = ed.get('error') or 'Service restarted; job interrupted'
                 row.extra_data = ed
                 n += 1
         if n:
@@ -819,15 +773,15 @@ def mark_interrupted():
 
 
 def delete_job(job_id):
-    """删除任务（仅 done/failed/interrupted）。返回 (ok, message)。"""
+    'Delete a job (only done/failed/interrupted). Returns (ok, message).'
     sess = get_session()
     try:
         row = sess.get(FittingResult, job_id)
         if row is None:
-            return False, '任务不存在'
+            return False, 'Job not found'
         status = (row.extra_data or {}).get('status')
         if status in ('pending', 'running'):
-            return False, '任务正在排队/运行，不能删除'
+            return False, 'The job is queued/running and cannot be deleted'
         transient_id = row.transient_id
         sess.delete(row)
         sess.commit()
@@ -837,7 +791,7 @@ def delete_job(job_id):
     shutil.rmtree(d, ignore_errors=True)
     parent = os.path.dirname(d)
     try:
-        os.rmdir(parent)  # 源目录已空则一并清理；非空则跳过
+        os.rmdir(parent)  # Clean up the source directory too when empty; skip when not
     except OSError:
         pass
-    return True, '已删除'
+    return True, 'Deleted.'

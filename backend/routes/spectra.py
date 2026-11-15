@@ -1,15 +1,4 @@
-"""
-光谱数据
-GET  /api/spectra?transient_id=X  — 某源的光谱元数据列表（含改正子谱 parent_id/gext_corr）
-GET  /api/spectra/<id>            — 单条光谱完整数据（波长-流量数组）
-GET  /api/spectra/<id>/download   — 下载为两/三列文本（# 头元数据）
-POST /api/spectra/upload          — 上传光谱（需登录），支持两种格式：
-  1) 两列/三列文本：波长(Å) 流量 [流量误差]，# 注释行可带 key=value 头
-  2) OpenSNSpectra 风格 JSON: {"<名称>": {"spectra": {..., "data": [[wl, flux], ...]}}}
-POST /api/spectra/<id>/gext_correct — 生成/覆盖该原始谱的银河系消光改正谱（登录用户）
-  服务端校验后统一规范化为 JSON 存储（波长 Å，流量 erg/s/cm^2/Å）
-  改正谱为依附原始谱的二级产物（parent_id），原始谱删除时级联删除
-"""
+'Spectrum data. GET /api/spectra?transient_id=X — a source\'s spectrum metadata list (including corrected sub-spectra\'s parent_id/gext_corr). GET /api/spectra/<id> — one spectrum\'s complete data (the wavelength-flux arrays). GET /api/spectra/<id>/download — download as two/three-column text (with # header metadata). POST /api/spectra/upload — upload a spectrum (login required), supporting two formats: 1) two/three-column text: wavelength(Å) flux [flux error], with # comment lines possibly carrying key=value headers; 2) OpenSNSpectra-style JSON: {"<name>": {"spectra": {..., "data": [[wl, flux], ...]}}}. POST /api/spectra/<id>/gext_correct — generate/overwrite this original spectrum\'s Galactic-extinction-corrected spectrum (logged-in users). After server-side validation everything is normalized uniformly into JSON storage (wavelength in Å, flux in erg/s/cm^2/Å). The corrected spectrum is a secondary product attached to the original (parent_id), deleted in cascade when the original is deleted.'
 import json, os, re
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -21,15 +10,15 @@ import wavconvert
 
 spectra_bp = Blueprint('spectra', __name__)
 
-# 项目根目录（backend 的上一级）
+# The project root (backend's parent)
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SPECTRA_DIR = os.path.join(PROJECT_ROOT, 'catadata', 'spectra')
-# 防路径穿越判据前缀：带分隔符，避免 catadata/spectra-evil 等同前缀目录通过
+# The path-traversal guard's prefix: with the separator, so same-prefix directories like catadata/spectra-evil cannot pass
 SPECTRA_DIR_PREFIX = SPECTRA_DIR + os.sep
 MJD_EPOCH = datetime(1858, 11, 17)
 
 MIN_POINTS = 10
-WL_MIN, WL_MAX = 100.0, 1e7  # Å，合理波长范围
+WL_MIN, WL_MAX = 100.0, 1e7  # Å, the plausible wavelength range
 
 
 @spectra_bp.route('', methods=['GET'])
@@ -54,7 +43,7 @@ def get_spectrum(spec_id):
         if not r:
             return {'error': 'Not found'}, 404
         path = os.path.normpath(os.path.join(PROJECT_ROOT, r.file_path))
-        # 防路径穿越：只允许 catadata/spectra 下
+        # Path-traversal guard: only catadata/spectra is allowed
         if not path.startswith(SPECTRA_DIR_PREFIX):
             return {'error': 'invalid path'}, 400
         if not os.path.exists(path):
@@ -62,9 +51,9 @@ def get_spectrum(spec_id):
         with open(path) as f:
             data = json.load(f)
         _coerce_spec_data(data)
-        # 返回前把波长列统一转真空：wavelength_type 为 'air' 或 NULL（留空）
-        # 时按空气波长处理做转换（仅 ≥2000 Å、单位 Å）；'vacuum' 不转。
-        # 库存文件与下载接口保持原始波长不动，转换只在读/处理路径。
+        # Before returning, unify the wavelength column to vacuum: when wavelength_type is 'air' or NULL (blank),
+        # treat as air wavelength and convert (only ≥2000 Å, unit Å); 'vacuum' is not converted.
+        # The stored file and the download endpoint keep the original wavelengths untouched; conversion happens only on the read/processing path.
         converted = False
         for obj in data.values():
             sp = obj.get('spectra') if isinstance(obj, dict) else None
@@ -80,7 +69,7 @@ def get_spectrum(spec_id):
 
 
 def _coerce_spec_data(data):
-    """部分来源 JSON 的数值是字符串（如 OpenSNSpectra），统一转为数值类型"""
+    "Some sources' JSONs carry numeric values as strings (e.g. OpenSNSpectra); convert to numeric types uniformly"
     for obj in data.values():
         sp = obj.get('spectra') if isinstance(obj, dict) else None
         if not sp or 'data' not in sp:
@@ -99,7 +88,7 @@ def _coerce_spec_data(data):
 
 @spectra_bp.route('/<int:spec_id>/download', methods=['GET'])
 def download_spectrum(spec_id):
-    """导出为纯文本：# 注释行元数据 + 两/三列（波长Å 流量 [误差]）"""
+    'Export as plain text: # comment-line metadata + two/three columns (wavelength Å, flux [error])'
     sess = get_session()
     try:
         r = sess.query(Spectrum).filter(Spectrum.id == spec_id).first()
@@ -109,7 +98,7 @@ def download_spectrum(spec_id):
         if not path.startswith(SPECTRA_DIR_PREFIX):
             return {'error': 'invalid path'}, 400
         if not os.path.exists(path):
-            return {'error': '光谱文件缺失', 'file_path': r.file_path}, 404
+            return {'error': 'Spectrum file missing.', 'file_path': r.file_path}, 404
         with open(path) as f:
             data = json.load(f)
         _coerce_spec_data(data)
@@ -127,8 +116,8 @@ def download_spectrum(spec_id):
             ('u_fluxes', sp.get('u_fluxes')),
             ('u_wavelengths', sp.get('u_wavelengths') or 'Angstrom'),
             ('spec_type', r.spec_type),
-            # 下载保持原始存储波长不动，仅在此标注波长类型供下游自行判断
-            ('wavelength_type', r.wavelength_type or 'null（按空气波长处理）'),
+            # The download keeps the originally stored wavelengths, only annotating the wavelength type here for downstream judgment
+            ('wavelength_type', r.wavelength_type or 'null (treated as air wavelengths)'),
         ]
         if sp.get('gext_corr'):
             meta.append(('gext_corr',
@@ -153,7 +142,7 @@ def download_spectrum(spec_id):
         sess.close()
 
 
-# ─── 上传 ───
+# Upload
 
 class UploadError(ValueError):
     pass
@@ -162,7 +151,7 @@ class UploadError(ValueError):
 def _sanitize_filename(fn):
     fn = os.path.basename(fn.strip())
     if not re.match(r'^[A-Za-z0-9._\-]+$', fn):
-        raise UploadError('文件名只允许字母、数字、点、下划线、短横线')
+        raise UploadError('File names allow only letters, digits, dots, underscores, and hyphens')
     return fn
 
 
@@ -179,7 +168,7 @@ def _mjd_to_dt(mjd):
 
 
 def _parse_text_spectrum(content):
-    """解析两列/三列文本 + # 头（key=value）；三列时第三列为流量误差"""
+    'Parse two/three-column text + # header (key=value); with three columns the third is the flux error'
     meta, points = {}, []
     for raw in content.splitlines():
         line = raw.strip()
@@ -192,10 +181,10 @@ def _parse_text_spectrum(content):
             continue
         toks = re.split(r'[,\s]+', line)
         if len(toks) < 2:
-            raise UploadError(f'无法解析的行（需两列或三列）: {line[:60]}')
+            raise UploadError(f"Unparseable line (two or three columns required): {line[:60]}")
         wl, fl = _to_float(toks[0]), _to_float(toks[1])
         if wl is None or fl is None:
-            raise UploadError(f'数值无法解析: {line[:60]}')
+            raise UploadError(f"Numbers cannot be parsed: {line[:60]}")
         err = _to_float(toks[2]) if len(toks) >= 3 else None
         points.append((wl, fl, err))
     return meta, points
@@ -203,42 +192,42 @@ def _parse_text_spectrum(content):
 
 def _validate_points(points):
     if len(points) < MIN_POINTS:
-        raise UploadError(f'数据点太少（{len(points)} < {MIN_POINTS}）')
+        raise UploadError(f"Too few data points ({len(points)} < {MIN_POINTS})")
     points = sorted(points)
     for p in points:
         if not (WL_MIN < p[0] < WL_MAX):
-            raise UploadError(f'波长 {p[0]} Å 超出合理范围 ({WL_MIN}-{WL_MAX} Å)')
+            raise UploadError(f"Wavelength {p[0]} Å is outside the reasonable range ({WL_MIN}-{WL_MAX} Å)")
     dedup = []
     for p in points:
         if dedup and p[0] == dedup[-1][0]:
             dedup[-1] = p
         else:
             dedup.append(p)
-    # 统一为 [wl, flux] 或 [wl, flux, err]
+    # Unify to [wl, flux] or [wl, flux, err]
     return [[p[0], p[1]] + ([p[2]] if p[2] is not None else []) for p in dedup]
 
 
 def _parse_upload(content):
-    """返回 (sp_dict, obj_name)；sp_dict 为规范化 spectra 结构"""
+    'Returns (sp_dict, obj_name); sp_dict is the normalized spectra structure'
     text = content.strip()
     if text.startswith('{'):
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise UploadError(f'JSON 解析失败: {e}')
+            raise UploadError(f"JSON parsing failed: {e}")
         if not isinstance(data, dict) or not data:
-            raise UploadError('JSON 顶层应为 {"<名称>": {"spectra": {...}}}')
+            raise UploadError('The JSON top level should be {"<name>": {"spectra": {...}}}')
         obj_name, obj = next(iter(data.items()))
         sp = obj.get('spectra') if isinstance(obj, dict) else None
         if not sp or 'data' not in sp:
-            raise UploadError('JSON 缺少 <名称>.spectra.data 字段')
+            raise UploadError('The JSON is missing the <name>.spectra.data field')
         points = []
         for d in sp['data']:
             if not isinstance(d, (list, tuple)) or len(d) < 2:
-                raise UploadError('data 元素应为 [波长, 流量] 或 [波长, 流量, 流量误差] 数组')
+                raise UploadError('each data element must be a [wavelength, flux] or [wavelength, flux, flux uncertainty] array')
             wl, fl = _to_float(d[0]), _to_float(d[1])
             if wl is None or fl is None:
-                raise UploadError(f'data 含非数值元素: {d}')
+                raise UploadError(f"data contains non-numeric elements: {d}")
             err = _to_float(d[2]) if len(d) >= 3 else None
             points.append((wl, fl, err))
         points = _validate_points(points)
@@ -268,13 +257,13 @@ def upload_spectrum():
     tid = (body.get('transient_id') or '').strip()
     content = body.get('content') or ''
     if not tid or not content.strip():
-        return {'error': 'transient_id 和 content 不能为空'}, 400
+        return {'error': 'transient_id and content are required.'}, 400
 
     sess = get_session()
     try:
         t = sess.query(Transient).filter(Transient.id == tid).first()
         if not t:
-            return {'error': f'暂现源 {tid} 不存在'}, 404
+            return {'error': f"Transient {tid} does not exist"}, 404
         try:
             filename = _sanitize_filename(body.get('filename') or 'upload.dat')
             sp, obj_name = _parse_upload(content)
@@ -285,27 +274,27 @@ def upload_spectrum():
             filename += '.dat'
         if sess.query(Spectrum).filter(
                 Spectrum.transient_id == tid, Spectrum.filename == filename).first():
-            return {'error': f'该源下已存在同名光谱 {filename}'}, 409
+            return {'error': f"A spectrum named {filename} already exists under this source"}, 409
 
-        # 表单字段优先于文件内元数据
+        # Form fields take priority over in-file metadata
         instrument = body.get('instrument') or sp.get('instrument')
         observer = body.get('observer') or sp.get('observer')
         reducer = body.get('reducer') or sp.get('reducer')
         mjd = body.get('mjd') or sp.get('time')
-        # 流量类型：absolute（绝对流量）/ normalized（归一化流量）
+        # Flux type: absolute (absolute flux) / normalized (normalized flux)
         flux_type = body.get('flux_type') or 'absolute'
         if flux_type not in ('absolute', 'normalized'):
-            return {'error': "flux_type 只能为 'absolute' 或 'normalized'"}, 400
-        # 光谱类型：transient（暂现源）/ host（宿主）/ mix（混合），不允许为空
+            return {'error': "flux_type can only be 'absolute' or 'normalized'"}, 400
+        # Spectrum type: transient (transient) / host (host) / mix (mixed), must not be empty
         spec_type = (body.get('spec_type') or 'transient').strip().lower()
         if spec_type not in ('transient', 'host', 'mix'):
-            return {'error': "spec_type 只能为 'transient'、'host' 或 'mix'"}, 400
-        # 波长类型：vacuum（真空）/ air（空气）/ null（留空，下游按空气处理）
+            return {'error': "spec_type can only be 'transient', 'host', or 'mix'"}, 400
+        # Wavelength type: vacuum (vacuum) / air (air) / null (blank, downstream treats as air)
         wavelength_type = body.get('wavelength_type') or sp.get('wavelength_type')
         if wavelength_type is not None:
             wavelength_type = str(wavelength_type).strip().lower()
             if wavelength_type not in ('vacuum', 'air'):
-                return {'error': "wavelength_type 只能为 'vacuum'、'air' 或 null"}, 400
+                return {'error': "wavelength_type can only be 'vacuum', 'air', or null"}, 400
         u_fluxes = sp.get('u_fluxes') or (
             'erg/s/cm^2/Angstrom' if flux_type == 'absolute' else 'normalized')
         obs_date = None
@@ -313,7 +302,7 @@ def upload_spectrum():
             try:
                 obs_date = _mjd_to_dt(float(mjd))
             except (TypeError, ValueError):
-                return {'error': f'MJD 无法解析: {mjd}'}, 400
+                return {'error': f"Cannot parse MJD: {mjd}"}, 400
         obj = obj_name or t.id
         wavs = [p[0] for p in sp['data']]
         has_err = any(len(p) > 2 for p in sp['data'])
@@ -334,7 +323,7 @@ def upload_spectrum():
             'data': sp['data'],
         }
         if wavelength_type is not None:
-            sp_out['wavelength_type'] = wavelength_type   # null 时不写该键
+            sp_out['wavelength_type'] = wavelength_type   # The key is not written when null
         with open(store_abs, 'w') as f:
             json.dump({obj: {'spectra': sp_out}}, f)
 
@@ -355,7 +344,7 @@ def upload_spectrum():
             sess.commit()
         except Exception:
             sess.rollback()
-            # DB 未入库，删除已写出的文件，避免遗留孤儿 JSON
+            # Not yet ingested into the DB; delete the already-written file to avoid leaving an orphan JSON
             if os.path.exists(store_abs):
                 os.unlink(store_abs)
             raise
@@ -371,18 +360,15 @@ def upload_spectrum():
 @spectra_bp.route('/<int:spec_id>', methods=['PUT'])
 @require_admin
 def update_spectrum(spec_id):
-    """修改光谱元数据（spec_type / wavelength_type，至少提供其一）：
-    DB 记录与库存文件同步写；原始谱的改动会传播到其全部改正子谱。
-    wavelength_type 合法值 'vacuum' / 'air' / null（显式 null 或 '' = 清除，
-    文件 JSON 中对应键一并移除）"""
+    "Modify spectrum metadata (spec_type / wavelength_type, at least one given): the DB record and the stored file are written in sync; changes to an original spectrum propagate to all its corrected sub-spectra. Valid wavelength_type values are 'vacuum' / 'air' / null (explicit null or '' = clear, and the corresponding key is removed from the file's JSON too)"
     body = request.get_json(force=True) or {}
     if 'spec_type' not in body and 'wavelength_type' not in body:
-        return {'error': '至少提供 spec_type 或 wavelength_type 之一'}, 400
+        return {'error': 'Provide at least one of spec_type and wavelength_type'}, 400
     spec_type = None
     if 'spec_type' in body:
         spec_type = (body.get('spec_type') or '').strip().lower()
         if spec_type not in ('transient', 'host', 'mix'):
-            return {'error': "spec_type 只能为 'transient'、'host' 或 'mix'"}, 400
+            return {'error': "spec_type can only be 'transient', 'host', or 'mix'"}, 400
     has_wtype = 'wavelength_type' in body
     wavelength_type = None
     if has_wtype:
@@ -390,7 +376,7 @@ def update_spectrum(spec_id):
         if raw not in (None, ''):
             wavelength_type = str(raw).strip().lower()
             if wavelength_type not in ('vacuum', 'air'):
-                return {'error': "wavelength_type 只能为 'vacuum'、'air' 或 null"}, 400
+                return {'error': "wavelength_type can only be 'vacuum', 'air', or null"}, 400
     sess = get_session()
     try:
         r = sess.query(Spectrum).filter(Spectrum.id == spec_id).first()
@@ -410,7 +396,7 @@ def update_spectrum(spec_id):
                 row.wavelength_type = wavelength_type
             paths.append(path)
         sess.commit()
-        # 回写库存文件 JSON，保证全量重建（import_spectra 以文件为准）不丢
+        # Write back the stored file's JSON so a full rebuild (import_spectra trusts the files) loses nothing
         for path in paths:
             if os.path.exists(path):
                 with open(path) as f:
@@ -438,7 +424,7 @@ def update_spectrum(spec_id):
 @spectra_bp.route('/<int:spec_id>/gext_correct', methods=['POST'])
 @require_auth
 def gext_correct_spectrum(spec_id):
-    """生成/重新生成（覆盖）该原始光谱的银河系消光改正谱（CSFD + P92 + Rv=3.1）"""
+    'Generate/regenerate (overwriting) the Galactic-extinction-corrected spectrum of this original spectrum (CSFD + P92 + Rv=3.1)'
     sess = get_session()
     try:
         r = sess.query(Spectrum).filter(Spectrum.id == spec_id).first()
@@ -464,8 +450,7 @@ def gext_correct_spectrum(spec_id):
 @spectra_bp.route('/<int:spec_id>', methods=['DELETE'])
 @require_admin
 def delete_spectrum(spec_id):
-    """删除光谱：DB 记录 + 文件；删除原始谱时其改正子谱一并删除
-    （DB 行靠 FK ON DELETE CASCADE，文件逐个删除）"""
+    'Delete a spectrum: DB record + file; deleting an original spectrum also deletes its corrected sub-spectra (DB rows via FK ON DELETE CASCADE, files deleted one by one)'
     sess = get_session()
     try:
         r = sess.query(Spectrum).filter(Spectrum.id == spec_id).first()

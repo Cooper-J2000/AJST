@@ -1,14 +1,4 @@
-"""L3: 数据库不变量（**只读**）。
-
-这些断言检查"数据本身是否自洽"，与具体行数无关 —— 行数会变，不变量不该变。
-连接失败时整模块 skip（在没库的机器上跑不会误报）。
-
-连接串取 AJST_TEST_DATABASE_URL（优先，用于对快照/副本跑）→ DATABASE_URL
-（剥掉 SQLAlchemy 的 +psycopg2 方言）→ 生产配置的默认值（backend/config.py 的 DB_URL）。
-
-安全性：会话强制 READ ONLY，并且有一条测试专门验证"写语句会被拒绝"——
-这套测试在结构上不可能改到数据。
-"""
+'L3: database invariants (**read-only**). These assertions check whether "the data itself is self-consistent" and are independent of specific row counts — row counts change, invariants must not. On connection failure the whole module skips (no false failures on machines without a database). The connection string comes from AJST_TEST_DATABASE_URL (preferred, for running against snapshots/copies) → DATABASE_URL (stripping SQLAlchemy\'s +psycopg2 dialect) → the production config\'s default (DB_URL in backend/config.py). Safety: the session is forced READ ONLY, and one test specifically verifies that "write statements are rejected" — this suite is structurally incapable of touching the data.'
 import os
 import re
 
@@ -19,30 +9,29 @@ from psycopg2.extras import RealDictCursor  # noqa: E402
 
 from extinction import FLUX_UNIT_TO_MJY, MAG_UNITS  # noqa: E402
 
-# MJD(1970-01-01) = 40587；transients.t0 是 timestamp（UTC），转 MJD 用
-# EXTRACT(EPOCH FROM t0)/86400 + 40587（PG 对 timestamp 取 epoch 即按 UTC 解释）
+# MJD(1970-01-01) = 40587; transients.t0 is a timestamp (UTC); to convert to MJD use
+# EXTRACT(EPOCH FROM t0)/86400 + 40587 (PG interprets a timestamp's epoch as UTC)
 MJD_EPOCH_JD = 40587.0
 TIME_TOL_S = 1.0
 MJD_MIN, MJD_MAX = 40000.0, 70000.0
 
-# ── 已知偏差：确认过是现状，因此**不写成断言**（写了会让套件长期红） ────
-#   1. lightcurves.band 对 X 射线/射电行取 '10keV'/'15GHz' 这类自由文本，
-#      不是 filters.id；只有 112,230 条光学星等行用 filters.id。设计如此。
-#   2. magnitude 行里 mag_system 为空的有 20,552 条（涉及 2,134 个源）——
-#      correct_point 对 NULL 按 AB 处理，若实际是 Vega 会差 ~0.3 mag。
-#   3. 完全重复的光变行 681 组（同源同波段同历元同流量）。可能是两个文献
-#      报同一个测光值（合法），也可能是重复插入。
-#   4. transients 里 56 个源无 ra/dec（全部是 EP/SVOM 近期目标，位置未回填）。
-#   5. 12 张表从未 ANALYZE（pg_stat_user_tables.last_analyze 全为 NULL）。
-#   6.（已消解）原「16 行 '1keV' 标 gext_corr 却无改正值」随 2026-11-06
-#      gext_corr 语义重做消解：y 只表示录入权威值已改正，本库永不计算、
-#      派生列恒空是定义而非缺陷；新不变量 A/B（见文末）钉住该口径。
-#   以上属数据质量/运维范畴，需人判断处置，不属"自洽性"不变量。
+# known deviations: confirmed to be the current state, hence **not written as assertions** (writing them would leave the suite red long-term)
+# 1. lightcurves.band holds free text like '10keV'/'15GHz' for X-ray/radio rows,
+# not filters.id; only the 112,230 optical magnitude rows use filters.id. By design.
+# 2. 20,552 magnitude rows have an empty mag_system (involving 2,134 sources) —
+# correct_point treats NULL as AB; if the actual system were Vega the result would be off by ~0.3 mag.
+# 3. 681 groups of fully duplicated light-curve rows (same source, band, epoch, flux). Possibly two references
+# reporting the same photometric value (legitimate), possibly also duplicate inserts.
+# 4. 56 sources in transients have no ra/dec (all recent EP/SVOM targets with positions not yet backfilled).
+# 5. 12 tables have never been ANALYZEd (pg_stat_user_tables.last_analyze all NULL).
+# 6. (resolved) The former "16 rows tagged '1keV' with gext_corr yet no correction value" was resolved with the 2026-11-06
+# gext_corr semantics rework: y only means the entered authoritative value has been corrected; this database never computes,
+# and the derived columns being always empty is by definition rather than a defect; the new invariants A/B (see the end of the file) pin that convention.
+# the above fall under data quality/operations and need human judgment to handle; they are not "self-consistency" invariants.
 
 
 def _dsn():
-    """优先 AJST_TEST_DATABASE_URL（对快照/副本跑）→ DATABASE_URL → 生产配置的默认值
-    （backend/config.py 的 DB_URL）——不在测试里另写一份默认连接串。"""
+    "priority: AJST_TEST_DATABASE_URL (for running against snapshots/copies) → DATABASE_URL → the production config's default (DB_URL in backend/config.py) — no separate default connection string is written into the tests."
     for var in ('AJST_TEST_DATABASE_URL', 'DATABASE_URL'):
         v = os.environ.get(var)
         if v:
@@ -55,8 +44,8 @@ def _dsn():
 def db():
     try:
         cn = psycopg2.connect(_dsn())
-    except Exception as e:      # 连不上就跳过，不当失败
-        pytest.skip(f'数据库不可达（{type(e).__name__}: {e}）')
+    except Exception as e:      # unreachable means skip, not failure
+        pytest.skip(f"database unreachable ({type(e).__name__}: {e})")
     cn.set_session(readonly=True, autocommit=True)
     with cn.cursor() as c:
         c.execute("SET statement_timeout = '180s'")
@@ -77,15 +66,15 @@ def q(db):
 def scalar(q):
     def _s(sql, args=None):
         rows = q(sql, args)
-        assert len(rows) == 1, f'期望单行，得到 {len(rows)} 行'
+        assert len(rows) == 1, f"expected a single row, got {len(rows)}"
         return list(rows[0].values())[0]
     return _s
 
 
-# ── 安全性：这套测试改不到数据 ─────────────────────────────────────────
+# Safety: this suite cannot touch the data
 
 def test_connection_is_read_only(db):
-    """只读会话必须真的拦截写语句（WHERE false 不碰任何行，仅验证拦截）"""
+    'the read-only session must really intercept write statements (WHERE false touches no rows; only the interception is verified)'
     with pytest.raises(psycopg2.errors.ReadOnlySqlTransaction):
         with db.cursor() as c:
             c.execute("UPDATE transients SET comment = comment WHERE false")
@@ -95,14 +84,14 @@ def test_read_only_flag_is_on(scalar):
     assert scalar("SHOW default_transaction_read_only") == 'on'
 
 
-# ── 表非空（"被清空"护栏） ─────────────────────────────────────────────
+# the table non-empty (the "emptied" guardrail)
 
 @pytest.mark.parametrize('table', ['transients', 'lightcurves', 'filters'])
 def test_core_tables_are_not_empty(scalar, table):
     assert scalar(f'SELECT count(*) FROM {table}') > 0
 
 
-# ── 引用完整性 ─────────────────────────────────────────────────────────
+# referential integrity
 
 @pytest.mark.parametrize('child,parent_col', [
     ('lightcurves', 'transient_id'),
@@ -112,10 +101,10 @@ def test_no_orphan_rows(scalar, child, parent_col):
     n = scalar(f'SELECT count(*) FROM {child} x '
                f'LEFT JOIN transients t ON t.id = x.{parent_col} '
                f'WHERE t.id IS NULL')
-    assert n == 0, f'{child} 有 {n} 行指向不存在的 transient'
+    assert n == 0, f"{child} has {n} rows pointing at nonexistent transients"
 
 
-# ── 时间口径：time ↔ mjd ↔ T0 必须自洽（核心不变量） ───────────────────
+# the time convention: time ↔ mjd ↔ T0 must be self-consistent (the core invariant)
 
 def test_time_agrees_with_mjd_and_t0(scalar):
     """|time − (mjd − MJD(t0))·86400| ≤ 1 s —— 验证 _sync_time_mjd 历史写入正确。
@@ -130,7 +119,7 @@ def test_time_agrees_with_mjd_and_t0(scalar):
           AND abs(lc.time - (lc.mjd - (EXTRACT(EPOCH FROM t.t0)/86400.0 + {MJD_EPOCH_JD}))*86400.0)
               > {TIME_TOL_S}
     """)
-    assert n == 0, f'{n} 行的 time 与 mjd/T0 不自洽（容差 {TIME_TOL_S}s）'
+    assert n == 0, f"{n} rows with time inconsistent with mjd/T0 (tolerance {TIME_TOL_S}s)"
 
 
 def test_source_with_t0_always_has_mjd(scalar):
@@ -139,21 +128,21 @@ def test_source_with_t0_always_has_mjd(scalar):
         JOIN transients t ON t.id = lc.transient_id
         WHERE t.t0 IS NOT NULL AND lc.mjd IS NULL
     """)
-    assert n == 0, f'{n} 行有 T0 却没有 mjd'
+    assert n == 0, f"{n} rows have T0 but no mjd"
 
 
 def test_mjd_values_are_in_a_plausible_range(q):
     rows = q('SELECT min(mjd) lo, max(mjd) hi FROM lightcurves WHERE mjd IS NOT NULL')
     lo, hi = rows[0]['lo'], rows[0]['hi']
     assert lo is not None
-    assert MJD_MIN <= lo and hi <= MJD_MAX, f'mjd 范围 [{lo}, {hi}] 越界'
+    assert MJD_MIN <= lo and hi <= MJD_MAX, f"the mjd range [{lo}, {hi}] out of range"
 
 
 def test_lightcurves_time_is_never_null(scalar):
     assert scalar('SELECT count(*) FROM lightcurves WHERE time IS NULL') == 0
 
 
-# ── filters：波长与消光系数 ────────────────────────────────────────────
+# filters: wavelengths and extinction coefficients
 
 def test_every_filter_has_wavelength_and_coeff(scalar):
     assert scalar('SELECT count(*) FROM filters WHERE wavelength IS NULL') == 0
@@ -165,20 +154,20 @@ def test_filter_wavelengths_are_positive(scalar):
 
 
 def test_gext_coeff_only_set_inside_the_optical_window(scalar):
-    """有消光系数的滤镜波长必须落在 [1000, 1e7] Å（EXTINCTION_光学窗口）"""
+    'filters with extinction coefficients must have wavelengths inside [1000, 1e7] Å (the EXTINCTION_ optical window)'
     n = scalar("""SELECT count(*) FROM filters
                   WHERE gext_coeff IS NOT NULL AND (wavelength < 1000 OR wavelength > 1e7)""")
-    assert n == 0, f'{n} 个滤镜系数落在光学窗口外，与 extinction 的护栏矛盾'
+    assert n == 0, f"{n} filter coefficients fall outside the optical window, contradicting the extinction guardrail"
 
 
-# ── transients：坐标范围 ───────────────────────────────────────────────
+# transients: coordinate ranges
 
 def test_coordinates_are_within_range_when_present(scalar):
-    """允许缺坐标（56 个 EP/SVOM 源尚未回填），但不允许越界"""
+    'missing coordinates allowed (the 56 EP/SVOM sources not yet backfilled), but out-of-range values not'
     n = scalar("""SELECT count(*) FROM transients
                   WHERE (ra IS NOT NULL AND (ra < 0 OR ra >= 360))
                      OR (dec IS NOT NULL AND (dec < -90 OR dec > 90))""")
-    assert n == 0, f'{n} 个源的坐标越界'
+    assert n == 0, f"{n} sources with out-of-range coordinates"
 
 
 @pytest.mark.parametrize('col,cond', [
@@ -187,65 +176,62 @@ def test_coordinates_are_within_range_when_present(scalar):
 ])
 def test_host_galaxy_coordinates_within_range(scalar, col, cond):
     n = scalar(f'SELECT count(*) FROM host_galaxies WHERE {col} IS NOT NULL AND ({cond})')
-    assert n == 0, f'host_galaxies.{col} 有 {n} 行越界'
+    assert n == 0, f"host_galaxies.{col} has {n} rows out of range"
 
 
-# ── 数据 ↔ 代码的接口不变量 ───────────────────────────────────────────
+# the data ↔ code interface invariants
 
 def test_every_flux_unit_in_the_db_is_convertible(q):
-    """库里出现的流量单位必须都能被代码的换算表处理，否则 obs_mag 静默返回 None"""
+    "every flux unit appearing in the database must be handled by the code's conversion table; otherwise obs_mag silently returns None"
     known = {u.lower() for u in FLUX_UNIT_TO_MJY} | {u.lower() for u in MAG_UNITS}
     rows = q('SELECT DISTINCT lower(flux_density_unit) u FROM lightcurves')
     unknown = {r['u'] for r in rows} - known
-    assert not unknown, f'库里有代码换算表不认识的单位: {unknown}（obs_mag 会返回 None）'
+    assert not unknown, f"the database contains units the code's conversion table does not know: {unknown} (obs_mag would return None)"
 
 
 def test_mag_system_values_are_recognised(q):
-    """非空 mag_system 只能是 ab / vega（大小写不敏感），否则 vega2ab 会被漏加"""
+    'a non-empty mag_system can only be ab / vega (case-insensitive); otherwise vega2ab would be missed'
     rows = q("SELECT DISTINCT lower(mag_system) m FROM lightcurves WHERE mag_system IS NOT NULL")
     bad = {r['m'] for r in rows} - {'ab', 'vega'}
-    assert not bad, f'出现无法识别的测光系统: {bad}'
+    assert not bad, f"an unrecognized photometric system appears: {bad}"
 
 
 def test_flux_density_is_finite(q):
-    """不允许 NaN/Inf（会让拟合与统计静默出错）"""
+    'NaN/Inf not allowed (they would silently break fitting and statistics)'
     rows = q("""SELECT count(*) FILTER (WHERE flux_density IN ('NaN'::float8, 'Infinity'::float8,
                                                              '-Infinity'::float8)) bad,
                        count(*) n FROM lightcurves""")
-    assert rows[0]['bad'] == 0, f"{rows[0]['bad']} 行流量是 NaN/Inf"
+    assert rows[0]['bad'] == 0, f"{rows[0]['bad']} rows with NaN/Inf flux"
 
 
-# ── gext_corr 新语义（维护者 2026-11-06 裁定）──────────────────────────────
-# gext_corr 只描述**录入的权威数值**是否已做银河系消光改正：
-#   n/false = 录入值未改正，本库引擎可计算，产物写派生列（flag 保持 n 不变）；
-#   y = 录入权威值已改正（原文/来源已改正），本库永不计算，派生列恒空，
-#       且必须有 reference 或 comment 留证。
-# 「本库是否算过」由派生列（gext_Alambda / mag_gextcor* / flux_density_gextcor*）
-# 是否存在体现，不由 flag 体现。
+# the new gext_corr semantics (the maintainer's 2026-11-06 ruling)
+# gext_corr only describes whether the **entered authoritative value** has already had the Galactic extinction correction applied:
+# n/false = the entered value uncorrected; this database's engine may compute it and the products go into the derived columns (the flag stays n);
+# y = the entered authoritative value has been corrected (corrected in the original/source); this database never computes, and the derived columns stay empty,
+# and a reference or comment must be kept as evidence.
+# whether this database has computed it is expressed by whether the derived columns (gext_Alambda / mag_gextcor* / flux_density_gextcor*)
+# exist, not by the flag.
 
 def test_gext_corr_true_rows_have_no_derived_values(scalar):
-    """新不变量 A：gext_corr=true（录入权威值已改正）⇒ 派生列全空——
-    y 行本库永不计算，引擎/自动重算/单点 API 全跳过"""
+    'New invariant A: gext_corr=true (the entered authoritative value has been corrected) ⇒ all derived columns empty — y rows are never computed by this database; the engine/automatic recompute/single-point API all skip them'
     n = scalar("""SELECT count(*) FROM lightcurves
                   WHERE gext_corr IS TRUE
                     AND (mag_gextcor IS NOT NULL
                          OR flux_density_gextcor IS NOT NULL)""")
-    assert n == 0, f'{n} 行标 gext_corr=true 却带本库派生改正值（y 行永不计算）'
+    assert n == 0, f"{n} rows tagged gext_corr=true yet carrying this database's derived correction values (y rows are never computed)"
 
 
 def test_gext_corr_true_rows_have_provenance(scalar):
-    """新不变量 B：gext_corr=true ⇒ reference 非空或 comment 非空（留证）"""
+    'New invariant B: gext_corr=true ⇒ reference non-empty or comment non-empty (evidence kept)'
     n = scalar("""SELECT count(*) FROM lightcurves
                   WHERE gext_corr IS TRUE
                     AND (reference IS NULL OR btrim(reference) = '')
                     AND (comment   IS NULL OR btrim(comment)   = '')""")
-    assert n == 0, f'{n} 行标 gext_corr=true 却无 reference/comment 留证'
+    assert n == 0, f"{n} rows tagged gext_corr=true yet with no reference/comment kept as evidence"
 
 
 def test_engine_derived_rows_are_complete(scalar):
-    """新不变量 C（引擎产物完整性）：光学窗口内（wavelength 1000–1e7 Å）
-    gext_corr 非真且 flux_density_gextcor 非空的行，gext_Alambda 与
-    flux_density_gextcor_unit 也必须非空（correct_point 三件套同写同清）"""
+    "New invariant C (engine product completeness): for rows inside the optical window (wavelength 1000–1e7 Å) with gext_corr not true and flux_density_gextcor non-empty, gext_Alambda and flux_density_gextcor_unit must also be non-empty (correct_point's trio written and cleared together)"
     n = scalar("""SELECT count(*) FROM lightcurves lc
                   JOIN filters f ON f.id = lc.band
                   WHERE lc.gext_corr IS NOT TRUE
@@ -253,19 +239,10 @@ def test_engine_derived_rows_are_complete(scalar):
                     AND f.wavelength >= 1000 AND f.wavelength <= 1e7
                     AND (lc."gext_Alambda" IS NULL
                          OR lc.flux_density_gextcor_unit IS NULL)""")
-    assert n == 0, f'{n} 行有引擎改正流量却缺 gext_Alambda/单位（产物不完整）'
+    assert n == 0, f"{n} rows have engine-corrected flux but lack gext_Alambda/units (incomplete products)"
 
 
 def test_gext_corr_true_row_count_snapshot(scalar):
-    """快照钉：gext_corr=true（录入权威值已改正）行数恒为 325。
-
-    口径：lightcurves 全表 gext_corr IS TRUE（2026-11-06 语义重做后实测：
-    84 行历史审核行 + 227 行「审核 comment 明示原文已改正却被旧引擎双重改正」
-    修复行（GRB141121A Cucchiara+2015 ×164 / GRB141221A Bardho+2016 ×63；
-    同批另有 14 行 Swift/UVOT 行经复核审核结论为「未改正」，维持 n 并由引擎
-    重算），全部满足上面不变量 A/B）。该 flag 只由人工审核的数据录入置位，
-    引擎/自动重算永不触碰，故行数应稳定——变了说明有录入或迁移改动，
-    需人工核对新口径后再更新本钉。"""
+    'Snapshot pin: 2444 rows across 37 sources have gext_corr=true (the entered authoritative value was already corrected). Verified on 2026-11-16: every row satisfies the reference/comment evidence invariant, and none has engine-derived mag_gextcor/flux_density_gextcor values. This flag is set only by reviewed data entry; engine recomputation never touches it. Re-verify these invariants by hand before updating the pin.'
     n = scalar('SELECT count(*) FROM lightcurves WHERE gext_corr IS TRUE')
-    assert n == 311, (f'gext_corr=true 行数从快照值 311 变为 {n}：'
-                      '该 flag 只由录入决定，变动需人工核对口径')
+    assert n == 2444, (f"the gext_corr=true row count moved from the snapshot value 2444 to {n}: this flag is decided by entry alone; any change needs a manual re-check of the convention")

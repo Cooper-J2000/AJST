@@ -1,34 +1,4 @@
-"""VegasAfterglow 组合模型引擎（修改版拟合程序接入）。
-
-对应作者修改版拟合工作区（Vegas_run_unified.ipynb / run_batch_fit.py）的网页化。
-模型组合由四个并列的物理轴自由选择：
-
-  成分拓扑 model      : fs / fs_rs / fs_inject / frs_plus_fs
-  喷流结构 jet        : tophat / gaussian / powerlaw / two_component /
-                        step_powerlaw / powerlaw_wing / uniform
-  环境介质 medium     : ism / wind
-  宿主消光 extinction : none / smc / lmc / mw
-
-共 224 种组合，其去核心包不支持磁星注入的 fs_inject + powerlaw_wing 8 种，
-可用 216 种——每种组合的先验模板对应随代码分发的一个 JSON：
-fitting/vegas_unified/prior_configs/<case>.json（先验的唯一来源），case 名按
-``<model>[_<jet>][_wind][_<extinction>]`` 规则拼出（缺省轴 tophat/ism/无消光
-不出现在名字里）。带联合物理约束的组合（frs_plus_fs 的 Gamma0 > Gamma02；
-任何 two_component 喷流的 theta_c < theta_w 且 Gamma0 > Gamma0_w）自动改走
-自定义 MCMC 外壳（fitting/vegas_unified/custom_mcmc.py，内置 Fitter 不支持
-联合先验）。
-
-config 结构：
-{
-  model: 'fs', jet: 'tophat', medium: 'ism', extinction: 'none',
-  priors: {参数名: {min, max, scale: 'log' | 'linear' | 'fixed'}},   # 缺省用模板
-  sampler: {nsteps, nburn, seed, top_k, npool}
-}
-（兼容旧式 {case: '<case名>'} 配置；two_comp_fs 为 fs + two_component 的别名。）
-数据约定：data 为 jobs.prepare_data() 的输出，流量单位 mJy，时间 s，频率 Hz。
-
-通用约定（与修改版工作区一致）：xi_e=1、on-axis（theta_v 固定 0，可在 JSON 放开）。
-"""
+"The VegasAfterglow combined-model engine (the modified fitting program integrated). The web version of the author's modified fitting workspace (Vegas_run_unified.ipynb / run_batch_fit.py). The model combination is freely chosen across four parallel physical axes: component topology model : fs / fs_rs / fs_inject / frs_plus_fs; jet structure jet : tophat / gaussian / powerlaw / two_component / step_powerlaw / powerlaw_wing / uniform; ambient medium medium : ism / wind; host extinction extinction : none / smc / lmc / mw. Of the 224 combinations, the 8 with fs_inject + powerlaw_wing are unsupported by the core package (no magnetar injection), leaving 216 usable — each combination's prior template is one JSON distributed with the code: fitting/vegas_unified/prior_configs/<case>.json (the sole source of priors), with the case name composed per the ``<model>[_<jet>][_wind][_<extinction>]`` rule (the default axes tophat/ism/no extinction never appear in the name). Combinations with joint physical constraints (frs_plus_fs's Gamma0 > Gamma02; any two_component jet's theta_c < theta_w and Gamma0 > Gamma0_w) automatically switch to the custom MCMC wrapper (fitting/vegas_unified/custom_mcmc.py; the built-in Fitter does not support joint priors). config structure: { model: 'fs', jet: 'tophat', medium: 'ism', extinction: 'none', priors: {name: {min, max, scale: 'log' | 'linear' | 'fixed'}}, # defaults from the template sampler: {nsteps, nburn, seed, top_k, npool} } (legacy {case: '<case名>'} configurations compatible; two_comp_fs is the alias of fs + two_component.) Data conventions: data is jobs.prepare_data()'s output, flux in mJy, time in s, frequency in Hz. General conventions (matching the modified workspace): xi_e=1, on-axis (theta_v fixed at 0, can be opened in JSON)."
 import json
 import math
 import os
@@ -54,9 +24,9 @@ _PRIOR_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 _SAMPLER_DEFAULTS = {'nsteps': 20000, 'nburn': 6000, 'seed': 42, 'top_k': 10,
                      'npool': 4}
 _NPOOL_MAX = 8
-_NSTEPS_MAX = 200000   # 单 worker 串行队列，nsteps 无界会造成数天级任务
+_NSTEPS_MAX = 200000   # A single-worker serial queue; unbounded nsteps would create day-scale jobs
 
-# 四个物理轴的合法取值与展示标签
+# The four physical axes' legal values and display labels
 MODELS = ('fs', 'fs_rs', 'fs_inject', 'frs_plus_fs')
 JETS = tuple(JET_TYPES)
 MEDIA = tuple(MEDIUM_TYPES)
@@ -64,35 +34,35 @@ EXTINCTIONS = ('none',) + tuple(EXTINCTION_LAWS)
 
 _AXIS_LABELS = {
     'model': {
-        'fs': '单成分正向激波 FS',
-        'fs_rs': '正向+反向激波 FS+RS',
-        'fs_inject': '正向激波+磁星注入 FS+inject',
-        'frs_plus_fs': '正反激波对+独立正向激波 FS+RS+FS',
+        'fs': 'Single-component forward shock FS',
+        'fs_rs': 'Forward + reverse shock FS+RS',
+        'fs_inject': 'Forward shock + magnetar injection FS+inject',
+        'frs_plus_fs': 'Forward-reverse shock pair + independent forward shock FS+RS+FS',
     },
     'jet': {
-        'tophat': 'top-hat 顶帽',
-        'gaussian': 'gaussian 高斯',
-        'powerlaw': 'powerlaw 幂律',
-        'two_component': 'two-component 双成分（窄芯+宽翼）',
-        'step_powerlaw': 'step-powerlaw 阶跃幂律',
-        'powerlaw_wing': 'powerlaw-wing 幂律翼',
-        'uniform': 'uniform 球对称',
+        'tophat': 'top-hat',
+        'gaussian': 'gaussian',
+        'powerlaw': 'powerlaw',
+        'two_component': 'two-component (narrow core + wide wings)',
+        'step_powerlaw': 'step-powerlaw',
+        'powerlaw_wing': 'powerlaw-wing',
+        'uniform': 'uniform (spherical symmetry)',
     },
-    'medium': {'ism': '均匀 ISM', 'wind': 'wind 星风'},
-    'extinction': {'none': '无', 'smc': 'SMC', 'lmc': 'LMC', 'mw': 'MW（银河系型）'},
+    'medium': {'ism': 'uniform ISM', 'wind': 'wind (stellar wind)'},
+    'extinction': {'none': 'None', 'smc': 'SMC', 'lmc': 'LMC', 'mw': 'MW (Milky Way-type)'},
 }
 
-# 已知不支持的组合（核心包限制）：(model, jet) -> 原因
+# Known unsupported combinations (core-package limits): (model, jet) -> reason
 _UNSUPPORTED = {
-    ('fs_inject', 'powerlaw_wing'): '核心包不支持 powerlaw_wing 喷流的磁星注入',
+    ('fs_inject', 'powerlaw_wing'): 'The core package does not support magnetar injection for the powerlaw_wing jet',
 }
 
-# 旧情形名别名（兼容 2026-08-30 版配置与历史任务名）
+# Legacy case-name aliases (compatible with the 2026-08-30 configurations and historical job names)
 _CASE_ALIAS = {'two_comp_fs': 'fs_two_component'}
 
 
 def _case_name(model, jet='tophat', medium='ism', extinction=None):
-    """四轴 → prior JSON 文件名（缺省轴 tophat/ism/无消光 不出现在名字里）"""
+    'Four axes → prior JSON filename (the default axes tophat/ism/no extinction do not appear in the name)'
     parts = [model]
     if jet and jet != 'tophat':
         parts.append(jet)
@@ -104,7 +74,7 @@ def _case_name(model, jet='tophat', medium='ism', extinction=None):
 
 
 def _resolve_case(config):
-    """config → case 名：优先旧式 case 字段（含别名），否则按四轴拼"""
+    'config → case name: prefer the legacy case field (with aliases), otherwise compose from the four axes'
     case = config.get('case')
     if case:
         case = _CASE_ALIAS.get(case, case)
@@ -113,34 +83,33 @@ def _resolve_case(config):
                           config.get('jet', 'tophat'),
                           config.get('medium', 'ism'),
                           config.get('extinction', 'none'))
-    # 纵深防御：case 直接拼进先验文件路径（_load_prior_file），
-    # 白名单兜底防路径遍历，不依赖调用方先做 validate_config
+    # Defense in depth: case is concatenated directly into the prior file path (_load_prior_file),
+    # with a whitelist backstop against path traversal, not relying on the caller to validate_config first
     if not re.fullmatch(r'[\w\-]+', case):
-        raise ValueError(f'非法 case 名: {case!r}')
+        raise ValueError(f"Invalid case name: {case!r}")
     return case
 
 
 def _cases():
-    """全部可用组合：枚举 prior_configs/*.json（与 run_batch_fit.py 做法一致）"""
+    'All available combinations: enumerate prior_configs/*.json (same approach as run_batch_fit.py)'
     return sorted(os.path.splitext(f)[0]
                   for f in os.listdir(_PRIOR_DIR) if f.endswith('.json'))
 
 
 def _load_prior_file(case):
-    """读取 prior_configs/<case>.json（随代码分发，只读）"""
+    'Read prior_configs/<case>.json (distributed with the code, read-only)'
     with open(os.path.join(_PRIOR_DIR, f'{case}.json'), encoding='utf-8') as f:
         return json.load(f)
 
 
 def _template_priors(case):
-    """该组合的默认先验字典 {名: {min, max, scale}}，保持 JSON 内参数顺序"""
+    "The combination's default prior dict {name: {min, max, scale}}, preserving the JSON's parameter order"
     return {p['name']: {'min': p['lower'], 'max': p['upper'], 'scale': p['scale']}
             for p in _load_prior_file(case)['params']}
 
 
 def _fitter_kwargs(case):
-    """由先验 JSON 组装内置 Fitter 构造参数：jet/medium/extinction + 成分开关
-    （fs_rs 的 rvs_shock、fs_inject 的 magnetar 在 fitter_kwargs 字段中给出）"""
+    'Assemble the built-in Fitter constructor arguments from the prior JSON: jet/medium/extinction + component switches (the rvs_shock of fs_rs and the magnetar of fs_inject are given in the fitter_kwargs field)'
     cfg = _load_prior_file(case)
     kw = {'jet': cfg.get('jet', 'tophat'), 'medium': cfg.get('medium', 'ism')}
     if cfg.get('extinction'):
@@ -150,7 +119,7 @@ def _fitter_kwargs(case):
 
 
 def _constraint_for(case):
-    """该组合的联合物理约束 (callable, 描述)：按成分拓扑名或喷流结构名命中"""
+    "The combination's joint physical constraint (callable, description): matched by component topology name or jet-structure name"
     cfg = _load_prior_file(case)
     model = cfg.get('model', case)
     jet = cfg.get('jet', 'tophat')
@@ -158,7 +127,7 @@ def _constraint_for(case):
 
 
 def _effective_engine(case):
-    """实际拟合引擎：先验 JSON 的 fit_engine，但带联合约束的组合必须走自定义外壳"""
+    "The actual fitting engine: the prior JSON's fit_engine, but combinations with joint constraints must go through the custom wrapper"
     engine = _load_prior_file(case).get('fit_engine', 'fitter')
     if _constraint_for(case)[0] is not None:
         return 'custom'
@@ -166,7 +135,7 @@ def _effective_engine(case):
 
 
 def merge_priors(config):
-    """模板 + 用户覆盖（仅覆盖已有参数的值，不改变参数集合与顺序）"""
+    'Template + user overrides (only values of existing parameters are overridden; the parameter set and order are unchanged)'
     priors = _template_priors(_resolve_case(config))
     for name, p in (config.get('priors') or {}).items():
         if name in priors:
@@ -175,7 +144,7 @@ def merge_priors(config):
 
 
 def _build_param_defs(priors):
-    """先验字典 → VegasAfterglow ParamDef 列表（fixed 用 min 作固定值）"""
+    'Prior dict → VegasAfterglow ParamDef list (fixed uses min as the fixed value)'
     from VegasAfterglow import ParamDef, Scale
 
     scale_map = {'log': Scale.log, 'linear': Scale.linear, 'fixed': Scale.fixed}
@@ -184,13 +153,13 @@ def _build_param_defs(priors):
         sc = scale_map[p['scale']]
         lo, hi = float(p['min']), float(p['max'])
         if sc is Scale.fixed:
-            hi = lo  # 固定值：上下界同取 min
+            hi = lo  # Fixed values: both bounds take min
         defs.append(ParamDef(name, lo, hi, sc))
     return defs
 
 
 def _bands_to_dataframe(bands):
-    """prepare_data() 的 bands → custom_mcmc 约定的 DataFrame（CGS，按时间升序）"""
+    "prepare_data()'s bands → the DataFrame agreed by custom_mcmc (CGS, ascending in time)"
     import pandas as pd
 
     rows = []
@@ -207,12 +176,7 @@ def _bands_to_dataframe(bands):
 
 
 class _redirect_stdio:
-    """把 fd 级的 stdout/stderr（含 C++/tqdm 输出）重定向到日志文件。
-
-    dup2 改的是进程级 fd，重定向期间本进程其它线程的输出也会进本任务
-    run.log；用进程级锁保证任意时刻只有一个任务处于重定向状态（当前
-    拟合队列为单 worker，锁主要防未来并发改动引入串扰）。子进程隔离
-    才是彻底方案，但改动太大，暂取此折中。"""
+    "Redirect fd-level stdout/stderr (including C++/tqdm output) to the log file. dup2 changes a process-level fd, so during redirection other threads' output in this process also lands in this job's run.log; a process-level lock ensures only one job is in the redirected state at any time (the current fitting queue is single-worker; the lock mainly guards against crosstalk from future concurrency changes). Subprocess isolation would be the thorough solution, but the change is too large, so this compromise is taken for now."
 
     _lock = threading.Lock()
 
@@ -241,11 +205,11 @@ class _redirect_stdio:
 @register
 class VegasUnifiedEngine(BaseEngine):
     name = 'vegas_unified'
-    label = 'VegasAfterglow 组合模型（定制先验）'
+    label = 'VegasAfterglow combined model (custom priors)'
 
     @property
     def version(self):
-        """已安装的 VegasAfterglow 包版本（未安装返回 None）"""
+        'Installed VegasAfterglow package version (None if not installed)'
         try:
             from importlib.metadata import version as _v
             return _v('VegasAfterglow')
@@ -255,7 +219,7 @@ class VegasUnifiedEngine(BaseEngine):
     def model_label(self, config):
         return f"{self.name}:{_resolve_case(config)}"
 
-    # ── 配置模式（供前端渲染表单） ──
+    # Configuration schemas (for the frontend to render forms)
     def config_schema(self):
         case_info = {}
         for case in _cases():
@@ -268,11 +232,11 @@ class VegasUnifiedEngine(BaseEngine):
         return {
             'name': self.name,
             'label': self.label,
-            # 四个并列物理轴的取值与标签
+            # The four parallel physical axes' values and labels
             'options': {'model': list(MODELS), 'jet': list(JETS),
                         'medium': list(MEDIA), 'extinction': list(EXTINCTIONS)},
             'option_labels': _AXIS_LABELS,
-            # 不支持的组合（前端选中时给出明确提示并禁止提交）
+            # Unsupported combinations (the frontend gives a clear hint and disables submission when selected)
             'unsupported': [{'model': m, 'jet': j, 'reason': r}
                             for (m, j), r in _UNSUPPORTED.items()],
             'case_info': case_info,
@@ -282,12 +246,12 @@ class VegasUnifiedEngine(BaseEngine):
                 'priors': _template_priors('fs'),
                 'sampler': dict(_SAMPLER_DEFAULTS),
             },
-            # 全部组合的完整默认先验，前端切换任一轴时整套重建
+            # The complete default priors for all combinations; the whole set rebuilds when the frontend switches any axis
             'priors_by_case': {case: _template_priors(case) for case in _cases()},
             'sampler': {**_SAMPLER_DEFAULTS, 'npool_max': _NPOOL_MAX},
         }
 
-    # ── 配置校验 ──
+    # Configuration validation
     def validate_config(self, config):
         errors = []
         case = _resolve_case(config)
@@ -296,49 +260,49 @@ class VegasUnifiedEngine(BaseEngine):
         medium = config.get('medium', 'ism')
         extinction = config.get('extinction', 'none')
         if not config.get('case'):
-            # 四轴式配置：逐轴校验 + 不支持组合的明确提示
+            # The four-axis configuration: per-axis validation + clear hints for unsupported combinations
             if model not in MODELS:
-                errors.append(f'未知成分拓扑: {model}（可选: {list(MODELS)}）')
+                errors.append(f"Unknown component topology: {model} (options: {list(MODELS)})")
             if jet not in JETS:
-                errors.append(f'未知喷流结构: {jet}（可选: {list(JETS)}）')
+                errors.append(f"Unknown jet structure: {jet} (options: {list(JETS)})")
             if medium not in MEDIA:
-                errors.append(f'未知环境介质: {medium}（可选: {list(MEDIA)}）')
+                errors.append(f"Unknown ambient medium: {medium} (options: {list(MEDIA)})")
             if extinction not in EXTINCTIONS:
-                errors.append(f'未知宿主消光: {extinction}（可选: {list(EXTINCTIONS)}）')
+                errors.append(f"Unknown host extinction: {extinction} (options: {list(EXTINCTIONS)})")
             if errors:
                 return errors
             reason = _UNSUPPORTED.get((model, jet))
             if reason:
-                return [f'不支持的组合: {model} + {jet}（{reason}）']
+                return [f"Unsupported combination: {model} + {jet} ({reason})"]
         if case not in _cases():
-            return [f'未知模型组合: {case}']
+            return [f"Unknown model combination: {case}"]
 
         template = _template_priors(case)
         priors = merge_priors(config)
         for name, p in (config.get('priors') or {}).items():
             if name not in template:
-                errors.append(f'{name}: 不属于组合 {case} 的参数')
+                errors.append(f"{name}: not a parameter of combination {case}")
         for name, p in priors.items():
             if p.get('scale') not in ('log', 'linear', 'fixed'):
-                errors.append(f'{name}: scale 须为 log/linear/fixed')
+                errors.append(f"{name}: scale must be log/linear/fixed")
                 continue
             lo, hi = p.get('min'), p.get('max')
-            # 显式拒绝 bool（是 int 子类）与 NaN/inf（NaN 比较恒 False 会穿透校验）
+            # Explicitly reject bool (an int subclass) and NaN/inf (NaN comparisons being always False would slip through validation)
             if (isinstance(lo, bool) or isinstance(hi, bool)
                     or not isinstance(lo, (int, float))
                     or not isinstance(hi, (int, float))
                     or not math.isfinite(lo) or not math.isfinite(hi)):
-                errors.append(f'{name}: min/max 缺失、非有限值或非法')
+                errors.append(f"{name}: min/max missing, non-finite, or invalid")
                 continue
             if p['scale'] == 'log' and lo <= 0:
-                errors.append(f'{name}: log 先验要求 min > 0')
+                errors.append(f"{name}: the log prior requires min > 0")
             if p['scale'] != 'fixed' and hi <= lo:
-                errors.append(f'{name}: max 须大于 min')
+                errors.append(f"{name}: max must be greater than min")
         if errors:
             return errors
 
         if _effective_engine(case) == 'fitter':
-            # 内置 Fitter 路径交给包内规则做模型组合校验
+            # The built-in Fitter path leaves model-combination validation to the package's own rules
             from VegasAfterglow import Fitter
 
             try:
@@ -347,7 +311,7 @@ class VegasUnifiedEngine(BaseEngine):
             except (ValueError, AttributeError, TypeError) as e:
                 errors.append(str(e))
         else:
-            # 自定义外壳路径：按注册表校验参数集合（theta_v 为可选参数）
+            # The custom-wrapper path: validate the parameter set against the registry (theta_v is an optional parameter)
             cfg = _load_prior_file(case)
             try:
                 required = required_params(cfg.get('model', case),
@@ -360,11 +324,11 @@ class VegasUnifiedEngine(BaseEngine):
                 missing = required - set(priors)
                 extra = set(priors) - required - {'theta_v'}
                 if missing:
-                    errors.append(f'缺少必需参数先验: {sorted(missing)}')
+                    errors.append(f"Missing required parameter priors: {sorted(missing)}")
                 if extra:
-                    errors.append(f'多余的参数先验: {sorted(extra)}')
-            # 预检联合约束与先验区间是否有交集：交集为空时自定义外壳的
-            # 初始位置重采会撞上限报错，这里提前给出更明确的错误
+                    errors.append(f"Extra parameter priors: {sorted(extra)}")
+            # Pre-check whether the joint constraints and prior intervals intersect: with an empty intersection, the custom wrapper's
+            # initial-position resampling would hit the bound and error; give a clearer error here in advance
             constraint, constraint_desc = _constraint_for(case)
             if constraint is not None and not errors:
                 try:
@@ -372,8 +336,7 @@ class VegasUnifiedEngine(BaseEngine):
                     from ..vegas_unified.custom_mcmc import _sample_space_bounds
                     all_defs = _build_param_defs(priors)
                 except ImportError:
-                    errors.append('VegasAfterglow 未安装，无法校验带联合约束的'
-                                  '模型组合（运行该组合的拟合同样依赖此包）')
+                    errors.append('VegasAfterglow is not installed; model combinations with joint constraints cannot be validated (running the fit for such a combination also depends on this package)')
                 else:
                     free = [d for d in all_defs if d.scale != _Scale.fixed]
                     fixed = {d.name: float(d.lower) for d in all_defs
@@ -383,14 +346,13 @@ class VegasUnifiedEngine(BaseEngine):
                     X = rng.uniform(lo_v, hi_v, size=(2048, len(free)))
                     if not any(constraint({**fixed, **_to_physical(x, free)})
                                for x in X):
-                        errors.append(f'联合约束（{constraint_desc}）在当前先验区间内'
-                                      '找不到可行点，请检查相关参数的先验边界')
+                        errors.append(f"The joint constraint ({constraint_desc}) has no feasible point within the current prior ranges; please check the prior boundaries of the relevant parameters")
         samp = {**_SAMPLER_DEFAULTS, **(config.get('sampler') or {})}
         for key in ('nsteps', 'nburn', 'seed', 'top_k', 'npool'):
             v = samp[key]
-            # 显式拒绝 bool（int(True)=1 会静默通过）与非整数值
+            # Explicitly reject bool (int(True)=1 would pass silently) and non-integer values
             if isinstance(v, bool):
-                errors.append(f'sampler.{key} 须为整数，不接受布尔值')
+                errors.append(f"sampler.{key} must be an integer; booleans are not accepted")
                 continue
             try:
                 iv = int(v)
@@ -398,31 +360,26 @@ class VegasUnifiedEngine(BaseEngine):
                     raise ValueError
                 samp[key] = iv
             except (TypeError, ValueError, OverflowError):
-                errors.append(f'sampler.{key} 须为非负整数')
+                errors.append(f"sampler.{key} must be a non-negative integer")
         if errors:
             return errors
         if samp['nsteps'] < 1:
-            errors.append('sampler.nsteps 须 >= 1')
+            errors.append('sampler.nsteps must be >= 1')
         elif samp['nsteps'] > _NSTEPS_MAX:
-            errors.append(f'sampler.nsteps 超过上限 {_NSTEPS_MAX}'
-                          '（单 worker 串行队列，过大任务会占死队列）')
+            errors.append(f"sampler.nsteps exceeds the upper limit {_NSTEPS_MAX} (single-worker serial queue; oversized jobs would block the queue)")
         if samp['nburn'] >= samp['nsteps']:
-            errors.append('sampler.nburn 须小于 nsteps（否则 burn-in 后无样本）')
+            errors.append('sampler.nburn must be less than nsteps (otherwise no samples remain after burn-in)')
         return errors
 
-    # ── 执行拟合 ──
+    # Run the fit
     def run(self, config, data, workdir, log=None, cancel_event=None):
-        """cancel_event（可选 threading.Event）：用户中断标志。
-
-        自定义 MCMC 路径逐步检查（真中断，采样立即停止）；内置 Fitter 路径
-        无法外部中断，只在 fit 前/后检查——中断后任务状态即时翻转，但本次
-        采样会算到当前段落结束才停（算力浪费不可避免，见 docs/ops-history/fitting.md）。"""
+        'cancel_event (optional threading.Event): user-interrupt flag. The custom MCMC path checks it step by step (a real interrupt; sampling stops immediately); the built-in Fitter path cannot be interrupted externally and is only checked before/after the fit — after an interrupt the job status flips immediately, but the current sampling keeps computing until the end of the current segment (the wasted compute is unavoidable, see docs/ops-history/fitting.md).'
         os.makedirs(workdir, exist_ok=True)
         log_path = os.path.join(workdir, 'run.log')
         t_start = time.time()
         with open(log_path, 'w', encoding='utf-8') as lf:
             def _log(msg):
-                """写一行到 run.log，并转发给调用方回调（如有）"""
+                "Write one line to run.log and forward it to the caller's callback (if any)"
                 lf.write(str(msg) + '\n')
                 lf.flush()
                 if log:
@@ -438,7 +395,7 @@ class VegasUnifiedEngine(BaseEngine):
 
         case = _resolve_case(config)
         prior_cfg = _load_prior_file(case)
-        model_case = prior_cfg.get('model', case)   # 成分拓扑（fs_smc → fs 等）
+        model_case = prior_cfg.get('model', case)   # Component topology (fs_smc → fs etc.)
         jet = prior_cfg.get('jet', 'tophat')
         medium = prior_cfg.get('medium', 'ism')
         extinction = prior_cfg.get('extinction')
@@ -459,50 +416,48 @@ class VegasUnifiedEngine(BaseEngine):
 
         df = _bands_to_dataframe(data['bands'])
         if len(df) == 0:
-            raise ValueError('清洗后无可用数据点')
+            raise ValueError('No usable data points after cleaning')
 
         model_flux_raw, comp_fn = make_flux_functions(
             model_case, lumi_dist, z, jet=jet, medium=medium, extinction=extinction)
 
         def model_flux(p, t, nu):
-            """自由参数 + 固定参数（如 theta_v=0）合并后求总流量"""
+            'Free parameters + fixed parameters (e.g. theta_v=0) merged, then compute the total flux'
             return model_flux_raw({**fixed_params, **p}, t, nu)
 
         constraint, constraint_desc = _constraint_for(case)
         engine_kind = prior_cfg.get('fit_engine', 'fitter')
         if constraint is not None:
-            engine_kind = 'custom'   # 内置 Fitter 不支持联合先验约束
+            engine_kind = 'custom'   # The built-in Fitter does not support joint prior constraints
 
-        ext_txt = (f'宿主消光 {extinction} (Pei92)' if extinction
-                   else '不考虑宿主消光')
+        ext_txt = (f"Host extinction {extinction} (Pei92)" if extinction
+                   else 'No host extinction')
         header = [
-            f'模型({case}): {prior_cfg.get("description", "")}',
-            f'物理轴: model={model_case}, jet={jet}, medium={medium}, '
-            f'{ext_txt}; xi_e 固定为 1',
-            f'数据: {len(df)} 点 / {df["nu_hz"].nunique()} 个频率'
-            f'（单色流量密度, 已剔除 t<=0 点）',
-            f'红移 z = {z},  光度距离 = {lumi_dist:.4e} cm',
-            f'emcee: nsteps={nsteps}, nburn={nburn}, seed={seed}, 引擎={engine_kind}',
+            f"Model ({case}): {prior_cfg.get('description', '')}",
+            f"Physical axes: model={model_case}, jet={jet}, medium={medium}, {ext_txt}; xi_e fixed to 1",
+            f"Data: {len(df)} points / {df['nu_hz'].nunique()} frequencies (monochromatic flux density, t<=0 points removed)",
+            f"Redshift z = {z}, luminosity distance = {lumi_dist:.4e} cm",
+            f"emcee: nsteps={nsteps}, nburn={nburn}, seed={seed}, engine={engine_kind}",
         ]
         if constraint_desc:
-            header.append(f'约束: {constraint_desc}（走自定义 MCMC 外壳）')
+            header.append(f"Constraints: {constraint_desc} (via a custom MCMC wrapper)")
         for line in header:
             log(line)
         log('先验: ' + ', '.join(f'{d.name}[{d.lower:.3g},{d.upper:.3g},'
                                  f'{d.scale.name}]' for d in param_defs))
 
-        # ── 拟合 ──
+        # Fitting
         warnings = []
-        logp_max = None   # 全链最大 logp（custom 路径可取；chi2_min 对应真 MAP）
+        logp_max = None   # The full-chain maximum logp (available on the custom path; chi2_min then corresponds to the true MAP)
         if engine_kind == 'fitter':
             from VegasAfterglow import Fitter
 
-            # 内置 Fitter 无法外部中断：fit 前先查一次取消标志，已置位则不启动采样
+            # The built-in Fitter cannot be interrupted externally: check the cancel flag once before fit, and do not start sampling if set
             if cancel_event is not None and cancel_event.is_set():
-                raise McmcInterrupted('用户手动中断')
-            # 内置 Fitter 用全局 np.random 定初始 walker 位置且不接受 RNG
-            # 注入（上游 2.0.6 限制）；种子污染无法根除，保存/恢复全局状态
-            # 把影响限制在本任务运行期间
+                raise McmcInterrupted('interrupted by user')
+            # The built-in Fitter uses global np.random for initial walker positions and accepts no RNG
+            # injection (an upstream 2.0.6 limitation); seed pollution cannot be eradicated, so save/restore the global state
+            # to bound the impact to this job's run
             rng_state = np.random.get_state()
             np.random.seed(seed)
             try:
@@ -519,9 +474,9 @@ class VegasUnifiedEngine(BaseEngine):
                                     npool=npool)
             finally:
                 np.random.set_state(rng_state)
-            # fit 返回后再查：中断则放弃结果（不存 h5、不跑 save_products）
+            # Check again after fit returns: on interrupt, abandon the results (no h5 written, save_products not run)
             if cancel_event is not None and cancel_event.is_set():
-                raise McmcInterrupted('用户手动中断')
+                raise McmcInterrupted('interrupted by user')
             log(str(result))
             fitter.save(os.path.join(workdir, 'chain_record.h5'))
             flat = result.samples.reshape(-1, len(free_defs))
@@ -541,32 +496,30 @@ class VegasUnifiedEngine(BaseEngine):
             accept = float(np.mean(sampler.acceptance_fraction))
             if accept < 0.1 or accept > 0.9:
                 warnings.append(
-                    f'MCMC 平均接受率 {accept:.3f} 超出合理区间 [0.1, 0.9]，'
-                    '链很可能未收敛，结果需谨慎解读')
+                    f"The MCMC mean acceptance rate {accept:.3f} is outside the reasonable interval [0.1, 0.9]; the chain is very likely not converged, so interpret the results with caution")
             logp_max = float(np.max(sampler.get_log_prob()))
             del sampler
 
-        # ── 后处理：metrics.txt + corner + 光变图（错位分波段 + 比值子图） ──
+        # Post-processing: metrics.txt + corner + the light-curve plot (staggered per band + a ratio subplot)
         metrics = save_products(workdir, flat, flat_logp, free_defs, names, df,
                                 model_flux, header, component_flux_fn=comp_fn,
                                 with_ratio=True, logp_max=logp_max)
-        # 前端契约文件名：corner.png
+        # The frontend-contract filename: corner.png
         os.replace(os.path.join(workdir, 'corner_plot.png'),
                    os.path.join(workdir, 'corner.png'))
 
-        # 模型光变 lc_model.json（每波段 60 个 log 间隔时刻，68% 可信带，mJy）
+        # The model light curve lc_model.json (60 log-spaced times per band, 68% credible band, mJy)
         self._make_lc_model(model_flux, flat, flat_logp, free_defs, fixed_params,
                             data['bands'], os.path.join(workdir, 'lc_model.json'),
                             log, seed=seed)
 
-        # 参数汇总：最佳（最高后验）± 后验 1σ（16/84 分位，物理空间）
+        # Parameter summary: best (highest posterior) ± posterior 1σ (16/84 quantiles, physical space)
         params_out = self._summarize_params(flat, flat_logp, free_defs, fixed_params)
 
         chi2 = float(metrics['chi2_min'])
         dof = int(metrics['dof'])
         runtime = time.time() - t_start
-        log(f"chi2={chi2:.3g}, dof={dof}, BIC={metrics['BIC']:.3g}, "
-            f"AIC={metrics['AIC']:.3g}, 耗时 {runtime:.1f}s")
+        log(f"chi2={chi2:.3g}, dof={dof}, BIC={metrics['BIC']:.3g}, AIC={metrics['AIC']:.3g}, elapsed {runtime:.1f}s")
 
         return {
             'params': params_out,
@@ -579,7 +532,7 @@ class VegasUnifiedEngine(BaseEngine):
             'warnings': warnings,
         }
 
-    # ── 参数汇总 ──
+    # Parameter summary
     @staticmethod
     def _summarize_params(flat, flat_logp, free_defs, fixed_params):
         from VegasAfterglow import Scale
@@ -593,22 +546,21 @@ class VegasUnifiedEngine(BaseEngine):
         p84 = np.percentile(phys, 84, axis=0)
         params_out = {}
         for j, d in enumerate(free_defs):
-            # err 保留对称形式兼容前端；lo/hi 保留 16/84 分位以保留偏斜信息
+            # err keeps the symmetric form for frontend compatibility; lo/hi keep the 16/84 quantiles to preserve skew information
             params_out[d.name] = {'v': float(best[j]),
                                   'err': float((p84[j] - p16[j]) / 2.0),
                                   'lo': float(p16[j]), 'hi': float(p84[j])}
-        # 固定参数一并给出，便于前端展示完整模型
+        # Fixed parameters are given too, so the frontend can display the complete model
         for name, val in fixed_params.items():
             params_out[name] = {'v': float(val), 'err': 0.0,
                                 'lo': float(val), 'hi': float(val)}
         return params_out
 
-    # ── 模型光变 lc_model.json ──
+    # The model light curve lc_model.json
     @staticmethod
     def _make_lc_model(model_flux, flat, flat_logp, free_defs, fixed_params,
                        bands, path, log, n_cred=100, seed=0):
-        """每个波段在自身数据时间范围内取 60 个 log 间隔时刻，从后验抽样
-        （缺省 100 个样本）算中值与 16/84 分位（CGS → mJy）。"""
+        "For each band, take 60 log-spaced times within the band's own data time range, draw (default 100 samples) from the posterior, and compute the median and 16/84 quantiles (CGS → mJy)."
         rng = np.random.default_rng(seed)
         idx = rng.choice(len(flat), size=min(n_cred, len(flat)), replace=False)
         out_bands = []
@@ -634,7 +586,7 @@ class VegasUnifiedEngine(BaseEngine):
                 entry['f_lo'] = np.percentile(curves, 16, axis=0).tolist()
                 entry['f_hi'] = np.percentile(curves, 84, axis=0).tolist()
             except Exception as e:
-                log(f'lc_model 生成失败（{band["band"]}）: {e}，退化为 best 单线')
+                log(f"lc_model generation failed ({band['band']}): {e}, degrading to the single best line")
                 p_best = {**fixed_params,
                           **_to_physical(flat[np.argmax(flat_logp)], free_defs)}
                 f = (np.asarray(model_flux(p_best, t_grid, nu_arr), dtype=float)

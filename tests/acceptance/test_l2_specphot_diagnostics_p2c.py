@@ -1,30 +1,4 @@
-"""L2: specphot **P2c 收口验收**——诊断增强 S1/S2 侧三键（02b §3.12 / §9 P2c 行）。
-
-  T-49  resp_perturb（F-83）：perturb_n 60 → 240 ⇒ mag_err_resp 相对变化 < 20%
-        （纯函数层，seed 按 (spec_hash, band, 组号) 派生 ⇒ 确定性）；resp_method
-        开关关闭恒 'lower_bound'、开启为 'perturbation' 并回显组数；开启后
-        mag_err_resp ≥ 下限值（扰动不得让误差变小，CA-39 可达）
-  T-50  beta_matrix + anchor_reinsert（F-82/F-84）：纯幂律 + 单波段离群锚点 ⇒
-        该格 β_ij 超 3σ_β 且 CA-40 可达、矩阵旁常驻 causal_use='diagnostic_only'；
-        m_syn_local 与主列 mag 不同值但主列不变（局部改正不得回流，F-11）
-  T-48  后半（本期可测部分）：三键各单独开启 ⇒ 只增 diagnostics{} 子键与
-        warnings[]（resp_perturb 按 T-49 原文另有 mag_err_resp/resp_method 两列
-        换口径；anchor_reinsert 另有 m_syn_local 列从 null 变值——均为 §4.3 的
-        列集追加位/明文例外），其余主结果列名与数值不变；全关恒等（六键全 false
-        与基线逐字节同）已由 test_l2_specphot_p1_acceptance.py 的 T-48① 承载
-  W-32  前半服务端可自动部分：恒等 + 单开增量 + CA-39/CA-40 分档可达；前端
-        半段的源码级扫描（P3c 徽章禁用 + tooltip 指期次 + 每项旁的新增列/规模
-        文案 + groupOf 分档）在本文件末尾
-  P2c 收口评审（P1-1/P1-2/P2-1）：σ_β 的 κ* 协方差按参与分档（+2/0/−2·
-        Var(κ)_mag，纯函数 + GLS 蒙特卡洛 + API 三层量级/方向断言）；
-        color_err_cal 改 §3.9.3.1 杠杆式（同一 κ* 精确定消 0.0 / null+TXT-23
-        书面原因）；CA-02 文案随 resp_method 分档
-  Q-27  P3c 三键仍 501 phase='P3c'（分键闸）；diagnostics 只收布尔
-
-元判据（§10.1）：随机判据 seed = 20260927；合成谱为无噪声纯幂律（T-50 的
-「纯幂律」前提），离群量 +0.6 mag 经扫描定位在 |β| > 3σ_β 与 CA-40 双可达
-窗口内。测试只读：上传件不落盘、无 DB 写（T-24 快照口径不变）。
-"""
+'L2: specphot\'s **P2c closing acceptance** — the diagnostics enhancement\'s S1/S2-side three keys (02b §3.12 / §9\'s P2c row). T-49 resp_perturb (F-83): perturb_n 60 → 240 ⇒ mag_err_resp\'s relative change < 20% (the pure-function layer, with the seed derived per (spec_hash, band, group number) ⇒ deterministic); with the switch off resp_method stays \'lower_bound\' forever, and on it becomes \'perturbation\' with the group count echoed; once on, mag_err_resp ≥ the lower-bound value (the perturbation must never shrink the error; CA-39 reachable). T-50 beta_matrix + anchor_reinsert (F-82/F-84): a pure power law + a single-band outlier anchor ⇒ that cell\'s β_ij exceeds 3σ_β with CA-40 reachable and the matrix\'s permanent causal_use=\'diagnostic_only\'; m_syn_local differs from the main mag column while the main column is unchanged (the local correction must never flow back, F-11). T-48\'s second half (the testable part this phase): each of the three keys on alone ⇒ only the diagnostics{} sub-keys and warnings[] grow (resp_perturb additionally switches the mag_err_resp/resp_method two columns per T-49\'s original text; anchor_reinsert additionally takes the m_syn_local column from null to a value — both §4.3\'s appended column slots/stated exceptions), with the other main result columns\' names and values unchanged; the all-off identity (all six keys false byte-identical to the baseline) is carried by test_l2_specphot_p1_acceptance.py\'s T-48①. W-32\'s first half, the server-auto verifiable part: the identity + the single-on increments + CA-39/CA-40\'s tiers reachable; the frontend half\'s source-level scan (P3c badges disabled + tooltips pointing to the phase + the new columns/scale copy beside each item + groupOf tiering) comes at the end of this file. P2c\'s closing review (P1-1/P1-2/P2-1): σ_β\'s κ* covariance tiered by participation (+2/0/−2·Var(κ)_mag, with pure-function + GLS Monte-Carlo + API three-layer magnitude/direction asserts); color_err_cal changed to §3.9.3.1\'s leverage form (the same κ* cancels exactly to 0.0 / null + TXT-23\'s written reason); CA-02\'s copy tiered by resp_method. Q-27: the P3c three keys stay 501 phase=\'P3c\' (per-key gating); diagnostics accepts booleans only. Meta-criteria (§10.1): the randomized criterion\'s seed = 20260927; the synthetic spectrum is a noiseless pure power law (T-50\'s "pure power law" premise), with the outlier\'s +0.6 mag located by scanning inside the dual-reachable window of |β| > 3σ_β and CA-40. Read-only tests: uploads never written to disk, no DB writes (T-24\'s snapshot convention unchanged).'
 import json
 import math
 import os
@@ -74,9 +48,9 @@ def _clear_result_cache():
         specphot._result_cache.clear()
 
 
-# ─── 合成工装：无噪声纯幂律（Fν cgs，AB 星等落在合理域内）+ 三条 60 节点
-# 高斯通带（resp_perturb 需要：3 节点三角曲线对形状扰动退化，见 T-49 用例注） ──
-A_FNU = 10 ** (-(16.0 + 48.6) / 2.5)          # pivot 处 m_AB ≈ 16（sane 域内）
+# Synthetic fixture: noiseless pure power law (Fν cgs, AB magnitudes inside the sane domain) + three 60-node
+# Gaussian passbands (resp_perturb needs this: a 3-node triangular curve degenerates under shape perturbation, see the T-49 case note)
+A_FNU = 10 ** (-(16.0 + 48.6) / 2.5)          # m_AB ≈ 16 at the pivot (inside the sane domain)
 BETA_TRUE, Z_TRUE = 0.8, 0.0
 LAMS = [4000.0 + 5.0 * i for i in range(260)]  # 4000–5295 Å
 MJD = 60000.0
@@ -87,7 +61,7 @@ def _powerlaw_flux():
     lam = np.asarray(LAMS, dtype=float)
     nu = C_AA_PER_S / lam
     fnu = A_FNU * (nu / (C_AA_PER_S / 4650.0)) ** (-BETA_TRUE)
-    return (fnu * C_AA_PER_S / lam ** 2).tolist()      # Fλ cgs（观测系，z=0）
+    return (fnu * C_AA_PER_S / lam ** 2).tolist()      # Fλ cgs (observer frame, z=0)
 
 
 def _custom_curves():
@@ -101,10 +75,7 @@ def _custom_curves():
 
 
 def _anchors(outlier=None):
-    """三波段手加锚点（AB、带 mjd ⇒ F-61 容差内成格），星等严格按谱的纯幂律
-    色彩取值：Fν ∝ ν^−β = λ^+β ⇒ m 随 λ 递减，mag_i = C − 2.5β·log10(λ_i/λ_ref)
-    （干净格 ΔC_obs − ΔC_syn ≈ 0 ⇒ CA-40 的可达性只来自离群锚点）；
-    outlier 波段整体加 +0.6 mag 偏移。"""
+    'Three manually added band anchors (AB, with mjd ⇒ cells form within the F-61 tolerance); magnitudes strictly follow the pure power-law colors of the spectrum: Fν ∝ ν^−β = λ^+β ⇒ m decreases with λ, mag_i = C − 2.5β·log10(λ_i/λ_ref) (clean cells give ΔC_obs − ΔC_syn ≈ 0 ⇒ the reachability of CA-40 comes only from the outlier anchor); the outlier band gets a uniform +0.6 mag offset.'
     rows = []
     for b in BANDS:
         mag = 16.0 - 2.5 * BETA_TRUE * math.log10(BANDS[b][0] / BANDS['d-b1'][0])
@@ -131,11 +102,11 @@ def _post(client, body):
 
 
 def _main_part(resp):
-    """T-48 比较域：diagnostics{}（恒在场、不在域内）与 warnings[]（只增）除外。"""
+    'T-48 comparison domain: diagnostics{} (always present, not in the domain) and warnings[] (append-only) are excluded.'
     return {k: v for k, v in resp.items() if k not in ('diagnostics', 'warnings')}
 
 
-# ═══ T-48①（本期回归）：全关仍逐字节同 + P3c 分键闸 ═══════════════════════
+# T-48① (regression for this cycle): with all off, still byte-identical + the P3c per-key gate
 
 def test_t48_all_off_still_byte_identical(client):
     _login(client)
@@ -151,9 +122,7 @@ def test_t48_all_off_still_byte_identical(client):
 
 
 def test_q27_p3c_gate_state(client):
-    """P3c 后 Q-27 分键闸定态：sky_subtract 的消费点在 S3 步 1 的 U-31（F-86），
-    本 S1/S2 测光路径不接受 ⇒ 仍 501（指路不冒充）；z_from_lines/frame_probe
-    走真实现 + M-6 闸（null 块），由 test_l2_specphot_p3c.py 两态承载。"""
+    'Post-P3c settled state of the Q-27 per-key gate: the consumer of sky_subtract is U-31 in S3 step 1 (F-86), which this S1/S2 photometry path does not accept ⇒ still 501 (points the way, does not pass off); z_from_lines/frame_probe go through the real implementation + the M-6 gate (null block), carried by the two states of test_l2_specphot_p3c.py.'
     _login(client)
     _clear_result_cache()
     r = client.post('/api/specphot/photometry',
@@ -166,9 +135,7 @@ def test_q27_p3c_gate_state(client):
 # ═══ T-49：resp_perturb（F-83） ═══════════════════════════════════════════
 
 def test_t49_resp_perturb_api_contract(client):
-    """开关关闭恒 lower_bound；开启换 perturbation + 回显组数 + CA-39；开启后
-    mag_err_resp ≥ 下限值；除 mag_err_resp/resp_method/diagnostics/warnings 外
-    与基线逐项相同（T-48 的明文例外域）。"""
+    'With the switch off, always lower_bound; turning it on switches to perturbation + echoes the group count + CA-39; when on, mag_err_resp ≥ the lower-bound value; apart from mag_err_resp/resp_method/diagnostics/warnings, everything else matches the baseline item by item (the explicit exception domain of T-48).'
     _login(client)
     body = _body(_anchors())
     base = _post(client, body)
@@ -181,33 +148,31 @@ def test_t49_resp_perturb_api_contract(client):
     assert all(r['resp_method'] == 'perturbation' for r in on['results'])
     for rb, ro in zip(base['results'], on['results']):
         assert ro['mag_err_resp'] >= rb['mag_err_resp'], (rb['band'], 'CA-39')
-    # CA-02 文案随 resp_method 分档（§5.4；P2c 评审 P2-1）
+    # CA-02 messages are tiered by resp_method (§5.4; P2c review P2-1)
     for r in base['results']:
         ca02 = next(w for w in r['warnings'] if w['code'] == 'CA-02')
-        assert ca02['message'] == 'σ_resp 为两加权之差的下限（F-57）'
+        assert ca02['message'] == 'σ_resp is the lower bound of the difference between the two weightings (F-57)'
     for r in on['results']:
         ca02 = next(w for w in r['warnings'] if w['code'] == 'CA-02')
-        assert ca02['message'] == 'σ_resp 为扰动散布与两加权之差下限的较大者（F-83）'
-    # 其余全部键（含主量 mag/f_mjy/mag_err_stat/mag_err_cal/delta_m*）不变
+        assert ca02['message'] == 'σ_resp is the larger of the perturbation scatter and the lower bound of the difference between the two weightings (F-83)'
+    # All remaining keys (including the main quantities mag/f_mjy/mag_err_stat/mag_err_cal/delta_m*) unchanged
     b2 = json.loads(json.dumps(_main_part(base)))
     o2 = json.loads(json.dumps(_main_part(on)))
     for rb, ro in zip(b2['results'], o2['results']):
         rb.pop('mag_err_resp'), ro.pop('mag_err_resp')
         rb.pop('resp_method'), ro.pop('resp_method')
-        # 行级 CA-02 文案随 resp_method 分档（P2-1，§5.4）⇒ 与 resp_method
-        # 同属一次「换口径」行为，一并出比较域
+        # Row-level CA-02 messages are tiered by resp_method (P2-1, §5.4) ⇒ together with resp_method
+        # they belong to the same "convention change" action and leave the comparison domain together
         rb['warnings'] = [w for w in rb['warnings'] if w['code'] != 'CA-02']
         ro['warnings'] = [w for w in ro['warnings'] if w['code'] != 'CA-02']
     assert b2 == o2
-    # warnings 只增：前缀 = 基线，新增含 CA-39
+    # warnings append-only: the prefix equals the baseline, and the additions include CA-39
     assert on['warnings'][:len(base['warnings'])] == base['warnings']
     assert any(w['code'] == 'CA-39' for w in on['warnings'][len(base['warnings']):])
 
 
 def test_t49_perturb_n_60_vs_240_within_20pct():
-    """T-49 前半（纯函数层）：perturb_n 60 → 240 ⇒ mag_err_resp 相对变化 < 20%。
-    60 节点高斯通带（3 节点曲线对低频形状扰动退化：峰值单点缩放被 F-1 零阶
-    齐性吸收）；种子按 (spec_hash, band, 组号) 派生 ⇒ 确定性可复算。"""
+    'T-49 first half (pure-function layer): perturb_n 60 → 240 ⇒ the relative change of mag_err_resp < 20%. 60-node Gaussian passband (a 3-node curve degenerates under low-frequency shape perturbation: single-point peak scaling is absorbed by the zeroth-order homogeneity of F-1); seeds are derived from (spec_hash, band, group number) ⇒ deterministic and recomputable.'
     lam = np.asarray(LAMS, dtype=float)
     flux = np.asarray(_powerlaw_flux())
     defs = {c['band']: {'lam': c['lam_aa'], 't': c['t']} for c in _custom_curves()}
@@ -223,48 +188,47 @@ def test_t49_perturb_n_60_vs_240_within_20pct():
     for b in defs:
         assert s60[b] is not None and s240[b] is not None, b
         assert abs(s240[b] - s60[b]) < 0.2 * s60[b], b
-    # 确定性：同 seed 两次逐位相同（F-93⑤ 同族）
+    # Determinism: same seed twice gives bit-identical results (same family as F-93⑤)
     s60b, _ = DIAG.resp_perturb(lam, flux, defs, list(defs), weighting='photon',
                                 mask_ranges=None, sigma_lnl={b: 0.02 for b in defs},
                                 seed_base=SEED, deadline=time.monotonic() + 30)
     assert s60b == s60
-    # 量级合理：C_SHAPE_PERT_EPS=0.05 的形状误差给 1e-3 mag 量级色项（F-17 文案）
+    # Reasonable magnitude: a shape error of C_SHAPE_PERT_EPS=0.05 gives a color term at the 1e-3 mag level (the F-17 message)
     assert 0.0 < s60['d-b1'] < 0.05
 
 
 # ═══ T-50：beta_matrix + anchor_reinsert（F-82/F-84） ═════════════════════
 
 def test_t50_outlier_anchor_flags_cell_and_ca40(client):
-    """纯幂律 + 单波段离群锚点 ⇒ 含离群波段的格 |β| > 3σ_β、CA-40 可达、
-    causal_use='diagnostic_only' 常驻；m_syn_local 与主列 mag 不同值但主列不变。"""
+    "Pure power law + a single-band outlier anchor ⇒ cells containing the outlier band have |β| > 3σ_β, CA-40 is reachable, causal_use='diagnostic_only' is persistent; m_syn_local differs from the main-column mag but the main column is unchanged."
     _login(client)
-    clean = _post(client, _body(_anchors()))          # 干净锚点：无诊断、无 CA-40
+    clean = _post(client, _body(_anchors()))          # Clean anchors: no diagnostics, no CA-40
     assert clean['diagnostics'] == {}
     body_out = _body(_anchors(outlier='d-b2'))
     out = _post(client, dict(body_out, diagnostics={'beta_matrix': True,
                                                     'anchor_reinsert': True}))
     bm = out['diagnostics']['beta_matrix']
     assert bm['causal_use'] == 'diagnostic_only'
-    assert '不得作为物理' in bm['note'] and '发现不一致' in bm['note']
+    assert 'must not be reported as a physical β' in bm['note'] and 'discovering inconsistencies' in bm['note']
     cells = {(c['band_i'], c['band_j']): c for c in bm['cells']}
     assert set(cells) == {('d-b1', 'd-b2'), ('d-b1', 'd-b3'), ('d-b2', 'd-b3')}
-    # 含离群波段的格 |β| 超 3σ_β；干净格 (d-b1,d-b3) 不超
+    # Cells containing the outlier band have |β| beyond 3σ_β; clean cells (d-b1,d-b3) do not
     hot = [c for c in cells.values()
            if 'd-b2' in (c['band_i'], c['band_j'])]
     assert hot and all(abs(c['beta']) > 3.0 * c['sigma_beta'] for c in hot)
     cool = cells[('d-b1', 'd-b3')]
     assert abs(cool['beta']) <= 3.0 * cool['sigma_beta']
     assert any(w['code'] == 'CA-40' for w in out['warnings'])
-    # anchor_reinsert：离群波段的 m_syn_local = 局部改正值 ≠ 主列 mag
+    # anchor_reinsert: the outlier band's m_syn_local = the locally corrected value ≠ the main-column mag
     ar = out['diagnostics']['anchor_reinsert']
     assert ar['causal_use'] == 'diagnostic_only'
     by_band = {c['band']: c for c in ar['cells']}
     row_b2 = next(r for r in out['results'] if r['band'] == 'd-b2')
     assert row_b2['m_syn_local'] is not None
-    assert row_b2['m_syn_local'] != row_b2['mag']          # T-50：不同值
-    assert abs(row_b2['m_syn_local'] - row_b2['m_obs']) < 1e-9   # 局部改正到位
-    assert 0.0 < by_band['d-b2']['shrink_1_minus_h'] < 1.0       # (1−h_i) 并排
-    # 主列不变：同一离群输入、诊断全关 vs 开，逐项相同（m_syn_local 列除外）
+    assert row_b2['m_syn_local'] != row_b2['mag']          # T-50: different values
+    assert abs(row_b2['m_syn_local'] - row_b2['m_obs']) < 1e-9   # Local correction in place
+    assert 0.0 < by_band['d-b2']['shrink_1_minus_h'] < 1.0       # (1−h_i) side by side
+    # Main column unchanged: same outlier input, diagnostics all off vs on, identical item by item (except the m_syn_local column)
     base = _post(client, body_out)
     bc = json.loads(json.dumps(_main_part(base)))
     oc = json.loads(json.dumps(_main_part(out)))
@@ -275,8 +239,7 @@ def test_t50_outlier_anchor_flags_cell_and_ca40(client):
 
 
 def test_t50_anchor_reinsert_requires_anchored(client):
-    """非 anchored（direct）下 F-84 前提不成立 ⇒ m_syn_local 恒 null + 书面
-    原因（TXT-23 同族），主结果不变、不 500。"""
+    'When not anchored (direct), the premise of F-84 does not hold ⇒ m_syn_local is always null + a written reason (same family as TXT-23); the main results are unchanged and there is no 500.'
     _login(client)
     body = _body(_anchors(), mode='direct',
                  spectrum={'lam_aa': list(LAMS), 'flux': _powerlaw_flux(),
@@ -294,30 +257,24 @@ def test_t50_anchor_reinsert_requires_anchored(client):
 
 
 def test_t50_beta_matrix_without_eligible_pairs(client):
-    """锚点无时刻（F-77 no_time 支）⇒ 无格可成：cells=[]、note 在场、不 500。"""
+    'Anchor without an epoch (the F-77 no_time branch) ⇒ no cells can form: cells=[], note present, no 500.'
     _login(client)
     rows = [{'band': b, 'mag': 16.0, 'mag_system': 'AB', 'mag_err': 0.05}
-            for b in BANDS]                          # 无 mjd
+            for b in BANDS]                          # no mjd
     out = _post(client, _body(rows, diagnostics={'beta_matrix': True}))
     bm = out['diagnostics']['beta_matrix']
     assert bm['cells'] == [] and bm['causal_use'] == 'diagnostic_only'
     assert not any(w['code'] == 'CA-40' for w in out['warnings'])
 
 
-# ═══ P2c 评审收口（P1-1/P1-2）：σ_β 的 κ* 协方差按参与分档 + ═══════════════
-# ═══ color_err_cal 改 §3.9.3.1 杠杆式（同一 κ* 精确定消） ══════════════════
+# P2c review close-out (P1-1/P1-2): the κ* covariance of σ_β is tiered by participation +
+# color_err_cal changed to the §3.9.3.1 leverage form (exact cancellation with the same κ*)
 
 def test_p1_sigma_beta_cov_split_by_participation():
-    """P1-1 纯函数层：κ* 协方差项按两行参与分档（F-94⑤「同波段对的 −2Cov」
-    一阶精确形式）——都参与 +2Var(κ)_mag（GLS 残差反相关）、恰一行参与 0、
-    都不参与 −2Var(κ)_mag（两行 delta_m_err 各含 +Var(κ)，恰好抵消）。
-    同一物理配置（var_in=2.5e-3、Var(κ)_mag=1e-3 ⇒ h=0.4，由 h·var_in=Var(κ)
-    恒等式）三种记账给同一真值 σ_β²·lg² = 5e-3；旧实现对参与对写 −2 ⇒ 1e-3
-    （系统性低估）。color_err_cal：两行 σ_cal 在场 ⇒ 精确定消 0.0；任一行
-    null ⇒ null + note 书面原因（TXT-23）。"""
+    'P1-1 pure-function layer: the κ* covariance term is tiered by the participation of the two rows (the first-order exact form of the F-94⑤ "-2Cov for the same band pair") — both participate: +2Var(κ)_mag (GLS residuals are anti-correlated); exactly one participates: 0; neither participates: −2Var(κ)_mag (each row\'s delta_m_err contains +Var(κ), which cancels exactly). The same physical configuration (var_in=2.5e-3, Var(κ)_mag=1e-3 ⇒ h=0.4, via the identity h·var_in=Var(κ)) gives the same true value σ_β²·lg² = 5e-3 under all three accountings; the old implementation wrote −2 for participating pairs ⇒ 1e-3 (a systematic underestimate). color_err_cal: with both rows\' σ_cal present ⇒ exact cancellation to 0.0; if any row is null ⇒ null + note with a written reason (TXT-23).'
     lg = math.log10(4600.0 / 4100.0)
     v_kappa, var_in = 1.0e-3, 2.5e-3
-    h = v_kappa / var_in                       # F-56 恒等式：h_i·var_in = Var(κ)_mag
+    h = v_kappa / var_in                       # F-56 identity: h_i·var_in = Var(κ)_mag
     dm2 = {'part': var_in * (1.0 - h), 'non': var_in + v_kappa}
 
     def row(band, part):
@@ -337,28 +294,25 @@ def test_p1_sigma_beta_cov_split_by_participation():
     for name, c in cells.items():
         dm_sum = (dm2['part' if name != 'nn' else 'non']
                   + (dm2['part'] if name == 'pp' else dm2['non']))
-        # 三种记账都精确回到同一真值（评审：参与对旧值 0.00135 型 ⇒ 真 0.00405 型）
+        # All three accountings return exactly to the same true value (review: the participating-pair old value of the 0.00135 kind ⇒ the true 0.00405 kind)
         assert c['sigma_beta'] ** 2 * lg ** 2 == pytest.approx(
             dm_sum + cross_expect[name], rel=1e-12), name
-        # 方向断言：cross 的符号/取值逐档核对
+        # Direction assertion: the sign/value of cross is checked tier by tier
         assert c['sigma_beta'] ** 2 * lg ** 2 - dm_sum \
             == pytest.approx(cross_expect[name], rel=1e-12), name
-    # 两行 σ_cal 在场 ⇒ 同一 κ* 在色中精确定消（P1-2，闭式 0.0）
+    # Both rows' σ_cal present ⇒ the same κ* cancels exactly in the color (P1-2, closed form 0.0)
     assert all(c['color_err_cal'] == 0.0 for c in cells.values())
-    # 任一行 mag_err_cal=null ⇒ color_err_cal=null + TXT-23 书面原因（P1-2）
+    # Any row with mag_err_cal=null ⇒ color_err_cal=null + a TXT-23 written reason (P1-2)
     r = row('b', True)
     r['mag_err_cal'] = None
     block_nocal, _ = DIAG.beta_matrix([row('a', True), r], 60000.0, 3.0,
                                       var_kappa_mag=v_kappa)
     assert block_nocal['cells'][0]['color_err_cal'] is None
-    assert 'TXT-23' in block_nocal['note'] and '精确定消' in block_nocal['note']
+    assert 'TXT-23' in block_nocal['note'] and 'cancel exactly' in block_nocal['note']
 
 
 def test_p1_sigma_beta_matches_gls_monte_carlo():
-    """P1-1 实证层：三波段等权全参与（评审判例）——GLS 蒙特卡洛的 Var(ΔC)
-    与 DIAG.beta_matrix 的 σ_β²·lg² 一致（rel 5%）。真值 = 2·var_in·(1−1/3)
-    + 2·Var(κ)_mag = 0.005；旧口径（−2Var(κ)）给 0.001667（√3 倍低估，
-    与评估 0.00135 vs 0.00405 的三倍比值同型）。种子固定 ⇒ 确定性。"""
+    'P1-1 empirical layer: three bands, equal weights, all participating (review case) — the Var(ΔC) of the GLS Monte Carlo agrees with the σ_β²·lg² of DIAG.beta_matrix (rel 5%). True value = 2·var_in·(1−1/3) + 2·Var(κ)_mag = 0.005; the old convention (−2Var(κ)) gives 0.001667 (an underestimate by √3, the same kind as the factor-of-three ratio of the assessed 0.00135 vs 0.00405). Fixed seed ⇒ deterministic.'
     mag_per_lnf = 2.5 / math.log(10.0)
     sig_mag, n, ntrial = 0.05, 3, 40000
     f = np.ones(n)
@@ -368,7 +322,7 @@ def test_p1_sigma_beta_matches_gls_monte_carlo():
     for t in range(ntrial):
         g = f * np.exp(rng.normal(0.0, sig_mag / mag_per_lnf, size=n))
         k = fluxcal.anchored_fit(f.tolist(), g.tolist(), c_mat)['value']
-        # dm_i = m_obs − (m_syn − MAG·ln κ*)：κ* 由同一批 GLS 权重实时解出
+        # dm_i = m_obs − (m_syn − MAG·ln κ*): κ* is solved in real time from the same batch of GLS weights
         dms[t] = -mag_per_lnf * np.log(g) + mag_per_lnf * math.log(k)
     rows = [{'band': f'b{i}', 'pivot_aa': p, 'mag': 16.0, 'm_obs': 16.0,
              'm_obs_mjd': 60000.0, 'mag_err_stat': None, 'mag_err_resp': None,
@@ -386,10 +340,7 @@ def test_p1_sigma_beta_matches_gls_monte_carlo():
 
 
 def test_t50_sigma_beta_magnitude_and_color_cal_anchored(client):
-    """P1-1/P1-2 API 层：三波段等权、全参与、锚点 σ=0.05、flux_err=None
-    （σ_stat=null、C 对角）⇒ 每格 σ_β²·lg² = δm_i²+δm_j²+resp²+2·Var(κ)_mag，
-    其中等权恒等式给 h_i=1/3、Var(κ)_mag=0.05²/3 ⇒ σ_β(d-b1,d-b2)≈1.41
-    （旧口径 ≈0.82，低估 √3 倍）；color_err_cal = 0.0（同一 κ* 精确定消）。"""
+    'P1-1/P1-2 API layer: three bands, equal weights, all participating, anchor σ=0.05, flux_err=None (σ_stat=null, C diagonal) ⇒ each cell has σ_β²·lg² = δm_i²+δm_j²+resp²+2·Var(κ)_mag, where the equal-weight identity gives h_i=1/3, Var(κ)_mag=0.05²/3 ⇒ σ_β(d-b1,d-b2)≈1.41 (old convention ≈0.82, an underestimate by √3); color_err_cal = 0.0 (exact cancellation with the same κ*).'
     _login(client)
     out = _post(client, _body(_anchors(), diagnostics={'beta_matrix': True}))
     rows = {r['band']: r for r in out['results']}
@@ -399,15 +350,15 @@ def test_t50_sigma_beta_magnitude_and_color_cal_anchored(client):
     for c in bm['cells']:
         ri, rj = rows[c['band_i']], rows[c['band_j']]
         lg = math.log10(rj['lambda_pivot_aa'] / ri['lambda_pivot_aa'])
-        # Var(κ)_mag = me²/3 仅是等权理想值：锚点星等（解析幂律式）与合成星等
-        # （截断高斯通带积分）给逐波段 κ_i = g_i/f_i 一阶离散 ⇒ h_i/Var(κ) 有
-        # ~1e-4 级相对偏离，断言取 5e-3（精确性由纯函数/MC 两层守）
+        # Var(κ)_mag = me²/3 is only the equal-weight ideal: the anchor magnitudes (analytic power-law form) and the synthetic magnitudes
+        # (truncated Gaussian passband integrals) give per-band κ_i = g_i/f_i with first-order discretization ⇒ h_i/Var(κ) has
+        # a relative deviation at the 1e-4 level; the assertion takes 5e-3 (exactness is guarded at the pure-function/MC layers)
         pred = (ri['delta_m_err'] ** 2 + rj['delta_m_err'] ** 2
                 + (ri['mag_err_resp'] or 0.0) ** 2
                 + (rj['mag_err_resp'] or 0.0) ** 2 + 2.0 * (me2 / 3.0))
         assert c['sigma_beta'] ** 2 * lg ** 2 == pytest.approx(pred, rel=5e-3)
         assert c['color_err_cal'] == 0.0
-        # 方向：参与对的 κ* 协方差项为正（放大 σ_β），不是旧口径的 −2Var(κ)
+        # Direction: the κ* covariance term of a participating pair is positive (inflating σ_β), not the old convention's −2Var(κ)
         assert c['sigma_beta'] ** 2 * lg ** 2 > (ri['delta_m_err'] ** 2
                                                  + rj['delta_m_err'] ** 2)
     c12 = next(c for c in bm['cells']
@@ -418,9 +369,7 @@ def test_t50_sigma_beta_magnitude_and_color_cal_anchored(client):
 
 
 def test_t50_two_band_pair_kappa_cancels_to_noise_residual(client):
-    """P1-1 API 层（评审判例）：两波段等权参与对——n=2、h=1/2 ⇒ κ 项在色中
-    完全相消，σ_β²·lg² = 2·var_in + resp²（纯逐波段噪声残余，≈0.005）；
-    旧口径（−2Var(κ)）在此恰给 0。"""
+    'P1-1 API layer (review case): a two-band equal-weight participating pair — n=2, h=1/2 ⇒ the κ term cancels completely in the color, σ_β²·lg² = 2·var_in + resp² (pure per-band noise residual, ≈0.005); the old convention (−2Var(κ)) gives exactly 0 here.'
     _login(client)
     out = _post(client, _body(_anchors()[:2], diagnostics={'beta_matrix': True}))
     rows = {r['band']: r for r in out['results']}
@@ -430,8 +379,8 @@ def test_t50_two_band_pair_kappa_cancels_to_noise_residual(client):
     ri, rj = rows[c['band_i']], rows[c['band_j']]
     lg = math.log10(rj['lambda_pivot_aa'] / ri['lambda_pivot_aa'])
     var_in = 0.05 ** 2
-    # κ_i 一阶离散 ⇒ h_i/Var(κ) 对等权理想值有 ~1e-4 级相对偏离（精确性由
-    # 纯函数/MC 两层守），断言取 5e-3
+    # First-order discretization of κ_i ⇒ h_i/Var(κ) has a relative deviation of about the 1e-4 level from the equal-weight ideal (exactness guarded
+    # at the pure-function/MC layers); the assertion takes 5e-3
     pred = (ri['delta_m_err'] ** 2 + rj['delta_m_err'] ** 2
             + (ri['mag_err_resp'] or 0.0) ** 2
             + (rj['mag_err_resp'] or 0.0) ** 2 + 2.0 * (var_in / 2.0))
@@ -440,9 +389,7 @@ def test_t50_two_band_pair_kappa_cancels_to_noise_residual(client):
 
 
 def test_t50_color_err_cal_null_with_reason_when_not_anchored(client):
-    """P1-2 API 层：非 anchored（direct）下 σ_cal 无法评估 ⇒ 每格
-    color_err_cal=null + note 书面原因（TXT-23），β/σ_β/color_err_stat 照出、
-    不 500。"""
+    'P1-2 API layer: when not anchored (direct), σ_cal cannot be evaluated ⇒ every cell has color_err_cal=null + a note with a written reason (TXT-23); β/σ_β/color_err_stat are still emitted, no 500.'
     _login(client)
     body = _body(_anchors(), mode='direct',
                  spectrum={'lam_aa': list(LAMS), 'flux': _powerlaw_flux(),
@@ -454,26 +401,22 @@ def test_t50_color_err_cal_null_with_reason_when_not_anchored(client):
     assert out['mode_effective'] == 'direct'
     bm = out['diagnostics']['beta_matrix']
     assert bm['cells'] and all(c['color_err_cal'] is None for c in bm['cells'])
-    assert 'TXT-23' in bm['note'] and '精确定消' in bm['note']
+    assert 'TXT-23' in bm['note'] and 'cancel exactly' in bm['note']
     assert all(c['sigma_beta'] is not None for c in bm['cells'])
 
 
-# ═══ W-32 前半（服务端可自动部分 + 前端源码级扫描） ═══════════════════════
+# W-32 first half (the server-side automatically checkable part + the front-end source-level scan)
 
 def test_w32_frontend_switch_panel_source_scan():
-    """前端半段可自动部分：U-44 前三项（P2c）可勾选（sp-diag 事件通路）、每项
-    旁写明新增列与新增计算规模（W-32 前半走查文案）；results.js 只携带勾选键 +
-    CA-39/CA-40 分档。后三键的 P3c 定态（M-6/U-31 徽章与 tooltip、M-6 闸门两态）
-    由 test_l2_specphot_p3c.py 的 W-32 后半扫描承载。视觉层（禁用态渲染、
-    tooltip 悬停）见人工清单（W-32 前半）。"""
+    'Automatically checkable part of the front-end half: the first three U-44 items (P2c) are tickable (via the sp-diag event path), each annotated beside it with the added columns and the added computation scale (the W-32 first-half walkthrough copy); results.js carries only the ticked keys + the CA-39/CA-40 tiers. The P3c settled state of the last three keys (M-6/U-31 badges and tooltips, the two states of the M-6 gate) is carried by the W-32 second-half scan in test_l2_specphot_p3c.py. The visual layer (disabled-state rendering, tooltip hover) belongs to the manual checklist (W-32 first half).'
     with open(os.path.join(FRONT_SPECPHOT, 'workbench.js'), encoding='utf-8') as f:
         wb = f.read()
     for k in P2C_KEYS:
         assert f"['{k}', 'P2c'," in wb, k
     assert "locked || computing ? 'disabled'" in wb and "E-15/A-3" in wb
-    # 每项 tooltip 写明新增列与新增计算规模（W-32 前半走查文案）。「新增计算
-    # 规模：」引导语在 b567e9e 文案精简中去掉、规模句保留，按当前措辞逐项钉
-    # 等价口径（resp_perturb 设计上无新增列，锚定既有列换值口径）。
+    # Each item's tooltip states the added columns and the added computation scale (the W-32 first-half walkthrough copy). The lead-in "added computation
+    # scale:" was removed in the b567e9e copy trim while the scale sentence was kept; pin each item against the current wording
+    # Equivalent convention (resp_perturb by design adds no columns; the convention is that existing columns are anchored and get changed values)
     P2C_SEG_NEEDLES = {'beta_matrix': ('新增', 'O(波段²)'),
                        'resp_perturb': ('mag_err_resp', '60 组'),
                        'anchor_reinsert': ('新增 m_syn_local', '重积分')}
@@ -486,12 +429,11 @@ def test_w32_frontend_switch_panel_source_scan():
         rs = f.read()
     assert 'S.diagFlags' in rs and "'CA-39': 'approx'" in rs \
         and "'CA-40': 'interp'" in rs
-    assert 'renderDiagnostics' in rs         # 诊断卡渲染 diagnostics{} 内容
+    assert 'renderDiagnostics' in rs         # The diagnostics card renders the contents of diagnostics{}
 
 
 def test_w32_off_response_untouched_by_other_params(client):
-    """W-32 前半走查的自动收口：三开全关 + 其余参数改动（weighting 能量侧）
-    ⇒ diagnostics 仍为空对象 —— 开关组的关闭态与任何其他参数正交。"""
+    'Automatic close-out of the W-32 first-half walkthrough: the three toggled on then all off + changes to other parameters (the weighting energy side) ⇒ diagnostics is still an empty object — the off state of the switch group is orthogonal to any other parameter.'
     _login(client)
     out = _post(client, _body(_anchors(), weighting='energy',
                               diagnostics={k: False for k in P2C_KEYS}))

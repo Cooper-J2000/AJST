@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""
-SN/TDE 光变派生量计算（params 数据层 P3）：
-- 目标源：tags 含 'sn' 或 'tde' 的 transients
-- 从本库 lightcurves 计算 4 个量，写入 extra_data.params（src='computed:lc'）：
-    m_b_peak   绝对 B 星等峰值 = 峰值 AB 星等 − 距离模数（银消已在星等口径内改正）
-    dm15_b     峰后 15 静止系日星等 − 峰值星等（线性插值，前后点跨度 ≤10 静止系日）
-    color_bv   峰期（±5 静止系日）B−V 颜色（AB 系统）
-    delta_l40  （仅 tde）ΔL40 = log10(L_40d/L_peak) ≈ −0.4·Δm，多波段取各波段平均
-- 星等口径（二选一已定为方案 A，见下）：统一用**银消改正后 AB 星等**——
-    行有 mag_gextcor（gext_corr=true，extinction.py 管线产物：AB + CSFD/P92 改正）直接用；
-    无改正列的行按同一口径现算：obs_mag → Vega→AB（filters.vega2ab）
-    → 减 A_λ = filters.gext_coeff × transients.gext_ebv（缺 gext_coeff 时按波长现算）。
-  因此 M = m_corr − DM 即可，不再另减 A_B（方案 B 的 R_B≈4.1 不采用：
-  选中波段未必恰好是 B，用该波段自身的 P92 系数与全站管线口径一致）。
-- 距离模数：优先 gext_distmod 缓存；NULL 时用 ΛCDM（H0=70, Ωm=0.3）自算，
-  该源 src 改记 'computed:lc:dm-lcdm' 区分。
-- 静止系 B/V 对应观测波段：选 filters.wavelength 最接近 4400/5500×(1+z) 的条目，
-  容差 ±15%；无可靠红移（NULL/≤0/phot_z/upperlimit）的源跳过。
-- 只写这 4 个 key，幂等可重跑；写库时更新 params_computed 日期。
-用法:
-  python3 derive_lc_params.py           # dry-run，只打印统计
-  python3 derive_lc_params.py --apply   # 写入数据库
-"""
+"SN/TDE light-curve derived-quantity computation (the params data layer's P3): - Target sources: transients whose tags contain 'sn' or 'tde'. - Compute 4 quantities from this catalog's lightcurves, writing into extra_data.params (src='computed:lc'): m_b_peak — the absolute B-magnitude peak = the peak AB magnitude − the distance modulus (extinction already corrected within the magnitude convention); dm15_b — the magnitude 15 rest-frame days after peak − the peak magnitude (linear interpolation, with the spanning points ≤10 rest-frame days apart); color_bv — the peak-phase (±5 rest-frame days) B−V color (the AB system); delta_l40 (tde only) — ΔL40 = log10(L_40d/L_peak) ≈ −0.4·Δm, averaged over bands for multi-band sources. - The magnitude convention (one of two, decided as scheme A, see below): uniformly use the **post-Galactic-extinction AB magnitude** — rows with mag_gextcor (gext_corr=true, a product of extinction.py's pipeline: AB + CSFD/P92 correction) use it directly; rows without a corrected column are computed on the fly under the same convention: obs_mag → Vega→AB (filters.vega2ab) → subtract A_λ = filters.gext_coeff × transients.gext_ebv (computed on the fly from the wavelength when gext_coeff is missing). So M = m_corr − DM suffices, without subtracting A_B again (scheme B's R_B≈4.1 is not adopted: the selected band is not necessarily B, and using that band's own P92 coefficient matches the site-wide pipeline convention). - The distance modulus: prefer the gext_distmod cache; when NULL, self-compute with ΛCDM (H0=70, Ωm=0.3), re-marking that source's src as 'computed:lc:dm-lcdm' to distinguish. - Rest-frame B/V mapped to observed bands: pick the filters.wavelength entry closest to 4400/5500×(1+z), with a ±15% tolerance; sources without a reliable redshift (NULL/≤0/phot_z/upperlimit) are skipped. - Only these 4 keys are written, idempotent and re-runnable; params_computed's date updates on write. Usage: python3 derive_lc_params.py # dry-run, printing statistics only; python3 derive_lc_params.py --apply # write to the database"
 import math
 import os
 import sys
@@ -33,25 +11,25 @@ from app import get_session
 from models import Transient, Lightcurve
 from extinction import obs_mag, filter_meta, dust_coeff
 
-# 静止系标准波长（Å）与观测波段选择容差
+# The rest-frame standard wavelengths (Å) and the observed-band selection tolerance
 REST_B_A = 4400.0
 REST_V_A = 5500.0
 BAND_TOL = 0.15            # ±15%
-INTERP_MAX_SPAN_REST = 10.0   # dm15/delta_l40 插值前后点最大跨度（静止系日）
-COLOR_WINDOW_REST = 5.0       # color_bv 峰期窗口（静止系日）
+INTERP_MAX_SPAN_REST = 10.0   # dm15/delta_l40's maximum point span before/after interpolation (rest-frame days)
+COLOR_WINDOW_REST = 5.0       # color_bv's peak-phase window (rest-frame days)
 
 TARGET_TAGS = ('sn', 'tde')
 PARAM_KEYS = ('m_b_peak', 'dm15_b', 'color_bv', 'delta_l40')
 
 
 def lcdm_distmod(z):
-    """标准 ΛCDM（H0=70, Ωm=0.3）距离模数；gext_distmod 缓存缺失时的回退"""
+    'Standard ΛCDM (H0=70, Ωm=0.3) distance modulus; the fallback when the gext_distmod cache is missing'
     from astropy.cosmology import FlatLambdaCDM
     return float(FlatLambdaCDM(H0=70, Om0=0.3).distmod(z).value)
 
 
 def select_band(bands_wl, target_a, tol=BAND_TOL):
-    """从 {band: wavelength} 中选波长最接近 target_a 且在 ±tol 内的波段"""
+    'From {band: wavelength}, pick the band whose wavelength is closest to target_a and within ±tol'
     best = None
     for band, wl in bands_wl.items():
         if wl is None or wl <= 0:
@@ -63,9 +41,7 @@ def select_band(bands_wl, target_a, tol=BAND_TOL):
 
 
 def corr_mag_rows(rows, fmeta, ebv):
-    """光变行 → [(mjd, mag_ab_corr, err)]（银消改正后 AB 星等，按 mjd 排序）。
-    优先用行上现成的 mag_gextcor（管线产物，不重复改正）；
-    否则按同一口径现算（obs_mag → Vega→AB → 减 A_λ）。"""
+    "Light-curve rows → [(mjd, mag_ab_corr, err)] (AB magnitudes after Galactic extinction correction, sorted by mjd). Prefer the row's existing mag_gextcor (a pipeline product, not corrected again); otherwise compute on the fly under the same convention (obs_mag → Vega→AB → subtract A_λ)."
     out = []
     for lc in rows:
         if lc.upperlimit or lc.discard or lc.mjd is None:
@@ -92,8 +68,7 @@ def corr_mag_rows(rows, fmeta, ebv):
 
 
 def interp_mag(points, mjd_t, max_span_rest, one_plus_z):
-    """在 mjd_t 处线性插值星等：取前后最近点，跨度（静止系日）超限返回 None。
-    误差按同权重线性插值（近似）；任一侧误差缺失则 err=None。"""
+    "Linearly interpolate the magnitude at mjd_t: take the nearest points on either side; return None when the span (rest-frame days) exceeds the limit. The error is linearly interpolated with the same weights (approximate); err=None when either side's error is missing."
     before = [p for p in points if p[0] <= mjd_t]
     after = [p for p in points if p[0] >= mjd_t]
     if not before or not after:
@@ -113,8 +88,7 @@ def interp_mag(points, mjd_t, max_span_rest, one_plus_z):
 
 
 def compute_source(t, lc_rows, fmeta):
-    """计算单个源的 4 个派生量。
-    返回 (params, skips, detail)：params={key:{v,err,src}}；skips=[原因]；detail=抽样说明。"""
+    "Compute a single source's 4 derived quantities. Returns (params, skips, detail): params={key:{v,err,src}}; skips=[reasons]; detail=sampled explanations."
     params = {}
     skips = []
     detail = {'bands': {}, 'notes': []}
@@ -125,7 +99,7 @@ def compute_source(t, lc_rows, fmeta):
         return params, ['no_redshift'], detail
     opz = 1.0 + z
 
-    # 该源有数据的波段 → 波长
+    # That source's bands with data → wavelengths
     bands_wl = {}
     for lc in lc_rows:
         if lc.band not in bands_wl:
@@ -136,32 +110,31 @@ def compute_source(t, lc_rows, fmeta):
     if sel_b is None:
         return params, ['no_band_b'], detail
     band_b, wl_b = sel_b
-    detail['bands']['B'] = f'{band_b} ({wl_b:.0f} Å vs 目标 {REST_B_A * opz:.0f} Å)'
+    detail['bands']['B'] = f"{band_b} ({wl_b:.0f} Å vs target {REST_B_A * opz:.0f} Å)"
 
     rows_b = corr_mag_rows([lc for lc in lc_rows if lc.band == band_b],
                            fmeta, t.gext_ebv)
     if not rows_b:
         return params, ['no_detection_b'], detail
 
-    # 峰值 = 最小星等
+    # The peak = the minimum magnitude
     pk = min(rows_b, key=lambda p: p[1])
     t_pk, m_pk, e_pk = pk
 
-    # 距离模数
+    # The distance modulus
     dm_src = 'computed:lc'
     dm = t.gext_distmod
     if dm is None:
         dm = lcdm_distmod(z)
         dm_src = 'computed:lc:dm-lcdm'
-    detail['dm'] = f'{dm:.3f} ({"gext_distmod" if dm_src == "computed:lc" else "ΛCDM 自算"})'
-    detail['peak'] = (f'{band_b} 峰 m={m_pk:.3f}'
-                      f'±{e_pk:.3f}' if e_pk is not None else
-                      f'{band_b} 峰 m={m_pk:.3f}（无误差）') + f' @ MJD {t_pk:.2f}'
+    detail['dm'] = f'{dm:.3f} ({"gext_distmod" if dm_src == "computed:lc" else 'ΛCDM self-computed'})'
+    detail['peak'] = (f"{band_b} peak m={m_pk:.3f}±{e_pk:.3f}" if e_pk is not None else
+                      f"{band_b} peak m={m_pk:.3f} (no uncertainty)") + f' @ MJD {t_pk:.2f}'
 
-    # 1) m_b_peak（星等已是银消改正后 AB，M = m − DM）
+    # 1) m_b_peak (the magnitude is already the post-Galactic-extinction AB, so M = m − DM)
     params['m_b_peak'] = {'v': m_pk - dm, 'err': e_pk, 'src': dm_src}
 
-    # 2) dm15_b：峰后 15 静止系日（观测系 15×(1+z) 天）
+    # 2) dm15_b: 15 rest-frame days after peak (15×(1+z) observer-frame days)
     t15 = t_pk + 15.0 * opz
     r15 = interp_mag(rows_b, t15, INTERP_MAX_SPAN_REST, opz)
     if r15 is None:
@@ -174,13 +147,13 @@ def compute_source(t, lc_rows, fmeta):
         params['dm15_b'] = {'v': m15 - m_pk, 'err': err, 'src': 'computed:lc'}
         detail['dm15'] = f'm(15d)={m15:.3f} → Δm15={m15 - m_pk:.3f}'
 
-    # 3) color_bv：峰时刻 B−V（V 在 ±5 静止系日内插值/最近点）
+    # 3) color_bv: B−V at peak (V interpolated/taken as nearest within ±5 rest-frame days)
     sel_v = select_band(bands_wl, REST_V_A * opz)
     if sel_v is None:
         skips.append('color_no_band_v')
     else:
         band_v, wl_v = sel_v
-        detail['bands']['V'] = f'{band_v} ({wl_v:.0f} Å vs 目标 {REST_V_A * opz:.0f} Å)'
+        detail['bands']['V'] = f"{band_v} ({wl_v:.0f} Å vs target {REST_V_A * opz:.0f} Å)"
         rows_v = corr_mag_rows([lc for lc in lc_rows if lc.band == band_v],
                                fmeta, t.gext_ebv)
         win = COLOR_WINDOW_REST * opz
@@ -188,7 +161,7 @@ def compute_source(t, lc_rows, fmeta):
         if not near:
             skips.append('color_no_v_at_peak')
         else:
-            # 窗口内能插值则插值，否则取最近点
+            # Interpolate when the window allows, otherwise take the nearest point
             rv = interp_mag(near, t_pk, COLOR_WINDOW_REST * 2, opz)
             if rv is None:
                 rv = min(near, key=lambda p: abs(p[0] - t_pk))[1:]
@@ -199,7 +172,7 @@ def compute_source(t, lc_rows, fmeta):
             params['color_bv'] = {'v': m_pk - m_v, 'err': err, 'src': 'computed:lc'}
             detail['color'] = f'V={m_v:.3f} → B−V={m_pk - m_v:.3f}'
 
-    # 4) delta_l40（仅 tde）：各波段 ΔlogL ≈ −0.4·Δm(峰→40 静止系日) 的平均
+    # 4) delta_l40 (TDE only): the average of each band's ΔlogL ≈ −0.4·Δm(peak → 40 rest-frame days)
     if 'tde' in (t.tags or []):
         t40 = t_pk + 40.0 * opz
         dl40s, dl40_errs, used = [], [], []
@@ -224,8 +197,7 @@ def compute_source(t, lc_rows, fmeta):
             v = sum(dl40s) / len(dl40s)
             err = (sum(dl40_errs) / len(dl40_errs)) if dl40_errs else None
             params['delta_l40'] = {'v': v, 'err': err, 'src': 'computed:lc'}
-            detail['l40'] = (f'ΔL40={v:.3f}（{len(dl40s)} 波段平均: '
-                             f'{",".join(used)}）')
+            detail['l40'] = (f"ΔL40={v:.3f} ({len(dl40s)}-band average: {','.join(used)})")
 
     return params, skips, detail
 
@@ -256,26 +228,26 @@ def main():
             cov[key] += 1
         if len(params) >= 2:
             samples.append((t.id, t.tags, t.redshift, params, detail))
-    # 抽样优先含 delta_l40 的 tde 源，其余按顺序补足 3 个
+    # Sampling prefers tde sources carrying delta_l40, topped up to 3 in order
     samples.sort(key=lambda s: 0 if 'delta_l40' in s[3] else 1)
     samples = samples[:3]
 
-    print(f'目标源数（tags 含 sn/tde）: {len(transients)}')
-    print(f'算出至少一个量的源: {len(params_map)}；无可算量: {n_no_params}')
-    print('\n逐量覆盖:')
+    print(f"Target source count (tags containing sn/tde): {len(transients)}")
+    print(f"Sources with at least one quantity computed: {len(params_map)}; no computable quantity: {n_no_params}")
+    print('Per-quantity coverage:')
     for key in PARAM_KEYS:
         print(f'  {key:12s} {cov.get(key, 0)}')
-    print('\n跳过原因分布:')
+    print('Skip-reason distribution:')
     for s, n in sorted(skip_dist.items(), key=lambda kv: -kv[1]):
         print(f'  {s:20s} {n}')
 
-    print('\n抽样计算链（3 个源）:')
+    print('Sample computation chains (3 sources):')
     for tid, tags, z, params, detail in samples:
         print(f'  {tid} tags={tags} z={z}')
         for k, v in detail.get('bands', {}).items():
-            print(f'    波段 {k}: {v}')
+            print(f"Band {k}: {v}")
         if 'dm' in detail:
-            print(f"    距离模数: {detail['dm']}")
+            print(f"Distance modulus: {detail['dm']}")
         if 'peak' in detail:
             print(f"    {detail['peak']}")
         for k in ('dm15', 'color', 'l40'):
@@ -288,7 +260,7 @@ def main():
                 print(f"    → {key} = {p['v']:.4f} ± {e} (src={p['src']})")
 
     if not apply:
-        print('\n(dry-run，未写库。加 --apply 执行)')
+        print('(dry-run, nothing written to the database. Add --apply to execute)')
         sess.close()
         return
 
@@ -298,13 +270,13 @@ def main():
             continue
         ed = dict(t.extra_data or {})
         p = dict(ed.get('params') or {})
-        p.update(params_map[t.id])   # 只动本脚本负责的 4 个 key
+        p.update(params_map[t.id])   # Only the 4 keys this script owns are touched
         ed['params'] = p
         ed['params_computed'] = today
         t.extra_data = ed
     sess.commit()
     sess.close()
-    print(f'\n已写库: {len(params_map)} 个源的 extra_data.params（params_computed={today}）')
+    print(f"Written to the database: extra_data.params for {len(params_map)} sources (params_computed={today})")
 
 
 if __name__ == '__main__':

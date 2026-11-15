@@ -36,8 +36,8 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 
 LIBRARY_JSON = "library.json"
 
-#: ST-12 库配额（C_LIB_QUOTA）：派生数据要有配额意识。默认 200 MB（九出厂
-#: 模板 ~2 MB 量级，留足向导模板余量）；AJST_TMPLIB_QUOTA_MB 可覆盖，0 = 关闭。
+# : ST-12's catalog quota (C_LIB_QUOTA): derived data needs quota awareness. Default 200 MB (the nine shipped
+# : templates are ~2 MB each, leaving plenty for wizard templates); overridable via AJST_TMPLIB_QUOTA_MB, 0 = off.
 QUOTA_ENV = "AJST_TMPLIB_QUOTA_MB"
 DEFAULT_QUOTA_MB = 200
 
@@ -69,7 +69,7 @@ def valid_id(template_id: str) -> bool:
 def check_id(template_id: str) -> str:
     """Return the id or raise ValueError -- the one gate every path join goes through."""
     if not valid_id(template_id):
-        raise ValueError(f"非法模板 id: {template_id!r}（须匹配 {ID_RE.pattern}）")
+        raise ValueError(f"Invalid template id: {template_id!r} (must match {ID_RE.pattern})")
     return template_id
 
 
@@ -93,11 +93,10 @@ def read_library(root: str | Path | None = None) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, OSError) as exc:
-        raise ValueError(f"library.json 不可读: {exc}") from exc
+        raise ValueError(f"library.json is unreadable: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema") != SCHEMA_LIB:
         raise ValueError(
-            f"library.json schema 不符: 期望 {SCHEMA_LIB}，"
-            f"得到 {data.get('schema')!r}" if isinstance(data, dict) else "非对象")
+            f"library.json schema mismatch: expected {SCHEMA_LIB}, got {data.get('schema')!r}" if isinstance(data, dict) else 'Not an object')
     return data
 
 
@@ -111,7 +110,7 @@ def write_library(data: dict, root: str | Path | None = None) -> Path:
     the pid so two writers never share one.
     """
     if data.get("schema") != SCHEMA_LIB:
-        raise ValueError(f"拒绝写入 schema != {SCHEMA_LIB} 的索引")
+        raise ValueError(f"Refusing to write an index whose schema != {SCHEMA_LIB}")
     path = library_json_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
@@ -177,7 +176,7 @@ def usage_bytes(root: str | Path | None = None) -> int:
 
 
 def quota_check(root: str | Path | None = None) -> dict:
-    """ST-12 判定：``ok=False`` 时 ``over_by_bytes`` 是要拒新建的量。"""
+    'ST-12 verdict: when ``ok=False``, ``over_by_bytes`` is the quantity for refusing a new build.'
     limit = quota_bytes()
     if limit is None:
         return {"ok": True, "limit_bytes": None, "usage_bytes": usage_bytes(root)}

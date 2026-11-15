@@ -1,12 +1,4 @@
-"""模板库 × K 改正 P0 验收：API-1/API-13 契约、T-13 vendor 轴、T-25 原子写、T-30 防路径泄漏。
-
-脱库程度：带 ① 的用例不连数据库（只读 tmplibrary 文件与 tmp_path 副本）；
-HTTP 契约用例走 Flask test_client（create_app 会连库做 init_db，库不可达时
-整组 skip —— 与 test_l2_http.py 同一策略）。
-
-纪律：不改真 catadata（T-13 的 vendor 变体只造在 tmp_path）、不写 tmplibrary
-的任何东西（library.json 只读），tmp_path 之外零写盘。
-"""
+"Template library × K-correction P0 acceptance: the API-1/API-13 contracts, the T-13 vendor axis, T-25 atomic writes, T-30 path-leak prevention. Degree of DB-freedom: cases marked ① do not connect to the database (they read only tmplibrary files and a tmp_path copy); HTTP contract cases go through the Flask test_client (create_app connects to the database for init_db; when unreachable the whole group skips — the same policy as test_l2_http.py). Discipline: do not modify the real catadata (T-13's vendor variants built only under tmp_path), write nothing into tmplibrary (library.json read-only), zero disk writes outside tmp_path."
 import json
 import os
 import re
@@ -23,7 +15,7 @@ if _BACKEND not in sys.path:
 from tmplib import engine, guard, paths  # noqa: E402
 
 _ROOT = paths.default_root()
-_NO_ABS = re.compile(r'/home/|/Users/|/root/')   # T-30：响应不得泄漏绝对路径
+_NO_ABS = re.compile(r'/home/|/Users/|/root/')   # T-30: responses must not leak absolute paths
 
 
 @pytest.fixture(scope='module')
@@ -32,24 +24,23 @@ def client():
         from app import create_app
         app = create_app()
     except Exception as e:
-        pytest.skip(f'应用工厂不可用（多半库不可达）: {type(e).__name__}: {e}')
+        pytest.skip(f"the application factory unavailable (most likely the database unreachable): {type(e).__name__}: {e}")
     app.config['TESTING'] = True
     with app.test_client() as c:
         yield c
 
 
-# ── 纯函数层（① 脱库） ──────────────────────────────────────────────────
+# the pure-function layer (① DB-free)
 
 def test_engine_available_and_deps():  # ①
     avail = engine.available(_ROOT)
     assert avail['ok'], avail['reasons']
     for mod, d in engine.deps().items():
-        assert d['ok'], f'{mod} 低于引擎下限: {d}'
+        assert d['ok'], f"{mod} below the engine floor: {d}"
 
 
-def test_code_sha256_matches_engine_recipe():  # ①  —— C_ENGINE_PIN 口径守卫
-    """自实现的 code 指纹必须与 registry.input_hashes 的 code 项逐位一致，
-    防止引擎改了 _hash_tree 配方而我们静默钉错。"""
+def test_code_sha256_matches_engine_recipe():  # ① — the C_ENGINE_PIN convention guard
+    'the self-implemented code fingerprint must match the code entry of registry.input_hashes bit for bit, to keep us from silently pinning the wrong thing if the engine changes the _hash_tree recipe.'
     import chromashift
     from chromashift import registry
     spec = chromashift.TemplateSpec.from_yaml(
@@ -66,20 +57,20 @@ def test_id_rule():  # ①  —— C_ID_RE
         paths.check_id('../escape')
 
 
-def test_engine_axis_all_fresh():  # ①  —— 出厂 9 面与库内文件一致
+def test_engine_axis_all_fresh():  # ① — the 9 factory surfaces match the in-library files
     ax = guard.engine_inputs_axis(_ROOT)
     assert ax['ok'] is True
     assert len(ax['templates']) == 9
     assert ax['code_only_templates'] == []
 
 
-def test_engine_axis_detects_manifest_edit(tmp_path):  # ①  —— T-13 第①轴（副本触发）
-    """拷最小库根到 tmp_path，改 manifest 一字节 ⇒ engine_inputs 含 manifest。"""
+def test_engine_axis_detects_manifest_edit(tmp_path):  # ① — T-13's ① axis (copy-triggered)
+    'copy the minimal library root to tmp_path and change one byte of the manifest ⇒ engine_inputs contains manifest.'
     lib = tmp_path / 'lib'
     (lib / 'data' / 'raw').mkdir(parents=True)
     (lib / 'data' / 'surfaces').mkdir(parents=True)
     shutil.copytree(_ROOT / 'data' / 'filters', lib / 'data' / 'filters')
-    tid = 'sn2010bh'  # 最小的出厂模板（csv 4.5K）
+    tid = 'sn2010bh'  # the minimal factory template (csv 4.5K)
     (lib / 'templates').mkdir()
     shutil.copy2(_ROOT / 'templates' / f'{tid}.yaml', lib / 'templates' / f'{tid}.yaml')
     shutil.copy2(_ROOT / 'data' / 'raw' / 'sn2010bh.csv', lib / 'data' / 'raw')
@@ -87,7 +78,7 @@ def test_engine_axis_detects_manifest_edit(tmp_path):  # ①  —— T-13 第①
         shutil.copy2(_ROOT / 'data' / 'surfaces' / f'{tid}{ext}',
                      lib / 'data' / 'surfaces')
     ax = guard.engine_inputs_axis(lib)
-    assert ax['ok'] is True, ax           # 副本先自证新鲜
+    assert ax['ok'] is True, ax           # the copy first self-certifies freshness
     with open(lib / 'templates' / f'{tid}.yaml', 'a') as fh:
         fh.write('\n# touched by test\n')
     ax = guard.engine_inputs_axis(lib)
@@ -95,14 +86,14 @@ def test_engine_axis_detects_manifest_edit(tmp_path):  # ①  —— T-13 第①
     assert 'manifest' in ax['templates'][tid]['reasons']
 
 
-def test_vendor_axis_real_library():  # ①  —— T-13 第③轴（阴性对照，只读真文件）
+def test_vendor_axis_real_library():  # ① — T-13's ③ axis (a negative control; only the real files are read)
     ax = guard.vendor_axis(_ROOT)
     assert ax['ok'] is True, ax
     assert ax['recorded_source_sha256'] == ax['current_sha256']
 
 
-def test_vendor_axis_detects_drift(tmp_path):  # ①  —— T-13/T-41：副本变体触发 CA-01
-    """改 tmp_path 里的 filters.json 变体 ⇒ CA-01 亮起；不碰真 catadata。"""
+def test_vendor_axis_detects_drift(tmp_path):  # ① — T-13/T-41: copy variants trigger CA-01
+    'change the filters.json variant under tmp_path ⇒ CA-01 lights up; the real catadata untouched.'
     lib = tmp_path / 'lib'
     (lib / 'data').mkdir(parents=True)
     shutil.copytree(_ROOT / 'data' / 'filters', lib / 'data' / 'filters')
@@ -111,31 +102,31 @@ def test_vendor_axis_detects_drift(tmp_path):  # ①  —— T-13/T-41：副本�
     real = paths.default_root().parents[1] / 'catadata' / 'filters.json'
     shutil.copy2(real, data / 'filters.json')
     ax = guard.vendor_axis(lib, data_dir=data)
-    assert ax['ok'] is True               # 未改 ⇒ 一致
+    assert ax['ok'] is True               # unchanged ⇒ consistent
     with open(data / 'filters.json', 'ab') as fh:
-        fh.write(b' ')                    # 一字节漂移
+        fh.write(b' ')                    # one-byte drift
     ax = guard.vendor_axis(lib, data_dir=data)
     assert ax['ok'] is False
     assert ax['code'] == 'CA-01'
     assert ax['recorded_source_sha256'] != ax['current_sha256']
 
 
-def test_catalog_rows_axis_after_p2_stamp():  # ①  —— F-52/F-19：P2 已登记漂移探针
-    ax = guard.catalog_rows_axis(_ROOT)   # 无 provider ⇒ 有登记值者 deferred，绝不静默 "ok"
+def test_catalog_rows_axis_after_p2_stamp():  # ① — F-52/F-19: the drift probes already registered by P2
+    ax = guard.catalog_rows_axis(_ROOT)   # no provider ⇒ those with registered values deferred, never silently "ok"
     assert ax['ok'] is True
     assert len(ax['templates']) == 9
     probes = sorted(t for t, v in ax['templates'].items() if v['drift_probe'])
     assert probes == sorted(guard.CATALOG_DERIVED_IDS)
     for tid, t in ax['templates'].items():
         if t['drift_probe']:
-            # 4 个 catalog-derived：P2 迁移已按 raw+drop 配方登记活库指纹
+            # the 4 catalog-derived ones: the P2 migration already registered live-library fingerprints per the raw+drop recipe
             assert t['status'] == 'deferred' and t['rows_sha256']
         else:
-            # 其余 5 个出厂模板与本库无配方绑定，保持 untracked
+            # the other 5 factory templates have no recipe binding to this library and stay untracked
             assert t['status'] == 'untracked' and t['rows_sha256'] is None
 
 
-def test_rows_sha256_entry_point():  # ①  —— F-52 占位计算入口（纯函数，排序稳定）
+def test_rows_sha256_entry_point():  # ① — the F-52 placeholder computation entry (a pure function, sort-stable)
     rows = [('B', 2.0, 19.0, 0.1, 'ab', False, False),
             ('B', 1.0, 18.5, 0.1, 'ab', False, False)]
     a = guard.rows_sha256(rows)
@@ -144,7 +135,7 @@ def test_rows_sha256_entry_point():  # ①  —— F-52 占位计算入口（纯
     assert guard.rows_sha256(rows + [('B', 3.0, 19.5, None, None, False, False)]) != a
 
 
-def test_library_json_schema_and_state():  # ①  —— §4.1 schema 契约
+def test_library_json_schema_and_state():  # ① — the §4.1 schema contract
     lib = paths.read_library(_ROOT)
     assert lib['schema'] == 'ajst-tmplib-2'
     assert set(lib['engine']) >= {'version', 'code_sha256', 'cosmology'}
@@ -154,17 +145,17 @@ def test_library_json_schema_and_state():  # ①  —— §4.1 schema 契约
     derived = sorted(t for t, v in tpls.items() if v['origin'] == 'catalog-derived')
     assert derived == sorted(guard.CATALOG_DERIVED_IDS)   # F-19
     for t, v in tpls.items():
-        assert v['state'] == 'fresh', t                   # state 来自实际 stale 检查
+        assert v['state'] == 'fresh', t                   # state comes from an actual stale check
         assert v['stale_because'] == {'engine_inputs': [],
                                       'catalog_rows': None, 'filter_vendor': None}
-        mu = v['mu']                                    # Δμ 块（§4.2）：shipped 未登记为 None；
-        if mu is not None:                              # 建/重建后登记为结构化对象（μ 重算是
-            assert {'engine', 'ok'} <= set(mu), t       # _post_build_entry 的既定职责）
+        mu = v['mu']                                    # the Δμ block (§4.2): shipped not registered as None;
+        if mu is not None:                              # after build/rebuild registered as a structured object (μ recomputation is
+            assert {'engine', 'ok'} <= set(mu), t       # _post_build_entry's established responsibility)
             assert isinstance(mu.get('ok'), bool), t
-        idom = v['in_domain']                           # P2 迁移已实测写入（F-45）
+        idom = v['in_domain']                           # the P2 migration written and verified in practice (F-45)
         assert idom['total'] > 0, t
         assert 0 <= idom['answered'] <= idom['total']
-        n_sum = sum(b['n'] for b in idom['by_band'].values())      # T-45 加和
+        n_sum = sum(b['n'] for b in idom['by_band'].values())      # the T-45 summation
         ok_sum = sum(b['ok'] for b in idom['by_band'].values())
         assert n_sum == idom['total'] and ok_sum == idom['answered']
         assert set(v['inputs_sha256']) == {
@@ -179,21 +170,21 @@ def test_library_write_atomic_and_bak_recoverable(tmp_path):  # ①  —— T-25
     v2 = {'schema': paths.SCHEMA_LIB, 'templates': {'a': {'v': 2}}}
     paths.write_library(v1, root)
     paths.write_library(v2, root)
-    # 成功后无 tmp 残留；.bak 是上一代整份
+    # after success there are no tmp leftovers; .bak holds the complete previous generation
     assert not list(root.glob('library.json.tmp-*'))
     assert json.loads(paths.backup_path(root).read_text())['templates']['a']['v'] == 1
-    # 模拟中途失败：主文件丢失 ⇒ 从 .bak 恢复
+    # simulated mid-way failure: main file lost ⇒ restored from .bak
     paths.library_json_path(root).unlink()
     assert paths.restore_library_backup(root) is True
     assert paths.read_library(root)['templates']['a']['v'] == 1
-    # schema 不对的写入被拒，且不产生任何文件
+    # a write with the wrong schema is rejected and produces no files
     n = len(list(root.iterdir()))
     with pytest.raises(ValueError):
         paths.write_library({'schema': 'bogus'}, root)
     assert len(list(root.iterdir())) == n
 
 
-# ── HTTP 契约层（test_client；库不可达时 skip） ─────────────────────────
+# the HTTP contract layer (test_client; skips when the database is unreachable)
 
 def test_config_contract(client):
     r = client.get('/api/tmplib/config')
@@ -216,23 +207,23 @@ def test_config_contract(client):
     assert lim['max_curves'] == 8 and lim['max_points'] == 512
     assert lim['low_z'] == pytest.approx(0.02)
     assert lim['max_colour_term_mag'] == pytest.approx(0.15)
-    assert lim['mu_delta_alert'] == pytest.approx(               # T-46：阈值不自造
+    assert lim['mu_delta_alert'] == pytest.approx(               # T-46: thresholds not self-invented
         lim['max_colour_term_mag'])
     assert body['vendor']['ok'] is True
     assert body['library']['schema'] == 'ajst-tmplib-2'
     assert body['library']['templates_registered'] == 9
-    caps = body['capabilities']                    # P1 开 predict；P2 开 build/admin；P3 开 compare
+    caps = body['capabilities']                    # P1 enables predict; P2 enables build/admin; P3 enables compare
     assert caps['predict'] is True
     assert caps['build'] is True and caps['library_admin'] is True
     assert caps['compare'] is True
     assert '/api/tmplib/compare' in caps['endpoints']
-    bank = body['bank_bands']                      # 波段下拉第二组的数据源
+    bank = body['bank_bands']                      # the data source of the band dropdown's second group
     assert bank and any(b['band'] == 'B' for b in bank)
     assert all('lambda_pivot_A' in b and 'mode' in b for b in bank)
 
 
 def test_config_engine_unavailable_still_200(client, monkeypatch):
-    """A-2：库根缺失 ⇒ 200 + TL_ENGINE_UNAVAILABLE 显式 code（宿主无 501）"""
+    'A-2: library root missing ⇒ 200 + an explicit TL_ENGINE_UNAVAILABLE code (the host never gives 501)'
     monkeypatch.setenv('AJST_TMPLIB_DIR', '/nonexistent-tmplib')
     try:
         r = client.get('/api/tmplib/config')
@@ -243,7 +234,7 @@ def test_config_engine_unavailable_still_200(client, monkeypatch):
         assert body['engine'] is None
         codes = [x['code'] for x in body['unavailable_reasons']]
         assert 'root-missing' in codes
-        assert _NO_ABS.search(r.get_data(as_text=True)) is None  # T-30 在降级路径同样成立
+        assert _NO_ABS.search(r.get_data(as_text=True)) is None  # T-30 holds equally on the degraded path
     finally:
         monkeypatch.delenv('AJST_TMPLIB_DIR')
 

@@ -1,38 +1,18 @@
-"""
-波长 空气↔真空 转换（Å）。
+"Wavelength air↔vacuum conversion (Å). The forward direction (vacuum→air) uses Morton (1991, ApJS 77, 119)'s refractive-index formula (the one used by the SDSS spectroscopic pipeline), with σ = 1e4/λ_vac(Å) the vacuum wavenumber (µm⁻¹): n(σ) = 1 + 8.34254e-5 + 2.406147e-2/(130 − σ²) + 1.5997e-4/(38.9 − σ²), λ_air = λ_vac / n(σ). The reverse (air→vacuum) has no analytic inversion and uses fixed-point iteration: starting from λ_vac = λ_air, iterate λ_vac ← λ_air · n(σ(λ_vac)) until convergence. With n ≈ 1.000276, 3–5 iterations converge to the 1e-9 Å level, far better than 0.001 Å. Conversion applies only to optical/IR wavelengths ≥ 2000 Å: Morton 1991's accuracy is not guaranteed below the UV, and far-UV observations usually do not distinguish air/vacuum wavelengths, so out-of-range wavelengths are kept as-is. The conversion convention (project-wide): the spectrum read/processing paths (API returns, P92 extinction correction) always convert the wavelength column to vacuum first; the stored files and the download endpoint keep the original wavelengths untouched. When wavelength_type is 'vacuum' there is no conversion; when 'air' or NULL (blank) it is treated as air wavelength and converted (NULL is not auto-backfilled to 'air'). With a non-Å unit there is no conversion (defensive; all catalog spectra are currently Å)."
 
-正向（真空→空气）采用 Morton (1991, ApJS 77, 119) 折射率公式
-（SDSS 光谱管线所用），σ = 1e4/λ_vac(Å) 为真空波数（µm⁻¹）：
-    n(σ)   = 1 + 8.34254e-5 + 2.406147e-2/(130 − σ²) + 1.5997e-4/(38.9 − σ²)
-    λ_air  = λ_vac / n(σ)
-
-反向（空气→真空）无解析反演，用不动点迭代：
-    初值 λ_vac = λ_air，迭代 λ_vac ← λ_air · n(σ(λ_vac)) 至收敛。
-n ≈ 1.000276，3–5 次迭代即收敛到 1e-9 Å 量级，精度远优于 0.001 Å。
-
-只对 ≥ 2000 Å 的光学/红外波长做转换：Morton 1991 公式在紫外以下精度
-没有保证，且远紫外观测通常不区分空气/真空波长，范围外的波长原样保留。
-
-转换口径（全项目统一）：光谱的读取与处理路径（API 返回、P92 消光改正）
-一律先把波长列转成真空波长再使用；库存文件与下载接口保持原始波长不动。
-wavelength_type 为 'vacuum' 时不转换；为 'air' 或 NULL（留空）时按空气
-波长处理做转换（NULL 不自动回填为 'air'）。单位非 Å 时不转换（防御，
-当前库内光谱全部为 Å）。
-"""
-
-# 有效转换窗口下限（Å）：低于此值的紫外波长不做空气/真空转换
+# The effective-conversion window lower bound (Å): UV wavelengths below this get no air/vacuum conversion
 CONVERT_MIN_A = 2000.0
 
 
 def _is_angstrom(u_wavelengths):
-    """波长单位是否按 Å 处理：缺省/缺失视为 Å（库内约定），明确非 Å 才不转换"""
+    'Whether the wavelength unit is treated as Å: default/missing counts as Å (the in-catalog convention); only an explicit non-Å skips conversion'
     if u_wavelengths in (None, ''):
         return True
     return 'angstrom' in str(u_wavelengths).lower()
 
 
 def _refraction_n(sigma):
-    """Morton (1991) 空气折射率 n(σ)，σ 为真空波数（µm⁻¹）"""
+    'Morton (1991) air refractive index n(σ), with σ the vacuum wavenumber (µm⁻¹)'
     s2 = sigma * sigma
     return (1.0 + 8.34254e-5
             + 2.406147e-2 / (130.0 - s2)
@@ -40,7 +20,7 @@ def _refraction_n(sigma):
 
 
 def vacuum_to_air(wl_vac):
-    """真空波长（Å）→ 空气波长（Å）；< 2000 Å 原样返回"""
+    'Vacuum wavelength (Å) → air wavelength (Å); returned as-is below 2000 Å'
     wl = float(wl_vac)
     if wl < CONVERT_MIN_A:
         return wl
@@ -48,10 +28,7 @@ def vacuum_to_air(wl_vac):
 
 
 def air_to_vacuum(wl_air):
-    """空气波长（Å）→ 真空波长（Å）；< 2000 Å 原样返回。
-
-    迭代反解：λ_vac ← λ_air · n(1e4/λ_vac)，初值 λ_vac = λ_air。
-    """
+    'Air wavelength (Å) → vacuum wavelength (Å); returned as-is below 2000 Å. Iterative inversion: λ_vac ← λ_air · n(1e4/λ_vac), starting from λ_vac = λ_air.'
     wl = float(wl_air)
     if wl < CONVERT_MIN_A:
         return wl
@@ -66,19 +43,14 @@ def air_to_vacuum(wl_air):
 
 
 def to_vacuum_wavelengths(wavs, wavelength_type, u_wavelengths=None):
-    """波长列表按 wavelength_type 转真空。
-
-    wavelength_type == 'vacuum'、或单位非 Å 时不转换（返回原列表）。
-    返回 (list, converted)；converted=False 时返回的是输入列表本身。
-    """
+    "Convert a wavelength list to vacuum per wavelength_type. No conversion (the original list returned) when wavelength_type == 'vacuum' or the unit is not Å. Returns (list, converted); when converted=False, the returned list is the input itself."
     if wavelength_type == 'vacuum' or not _is_angstrom(u_wavelengths):
         return wavs, False
     return [air_to_vacuum(w) for w in wavs], True
 
 
 def to_vacuum_points(points, wavelength_type, u_wavelengths=None):
-    """光谱 data 行 [wl, flux, (err)] 的波长列按 wavelength_type 转真空
-    （新列表，不改输入）。返回 (rows, converted)。"""
+    'Convert the wavelength column of spectrum data rows [wl, flux, (err)] to vacuum per wavelength_type (a new list, input untouched). Returns (rows, converted).'
     if wavelength_type == 'vacuum' or not _is_angstrom(u_wavelengths):
         return points, False
     return [[air_to_vacuum(p[0])] + list(p[1:]) for p in points], True

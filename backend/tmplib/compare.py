@@ -35,7 +35,7 @@ import numpy as np
 
 from . import engine, extract, guard, mudelta, paths, predict as tl_predict
 
-log = logging.getLogger(__name__)   # ST-10："已记录"必须有实际记录
+log = logging.getLogger(__name__)   # ST-10: "recorded" must mean an actual record
 
 MAX_CURVES = 8          # Q-8
 MAX_SOURCES = 8         # Q-8
@@ -54,35 +54,35 @@ def validate_request(body) -> dict:
     """Q-8/A-6: shape + quota, before any DB or engine touch."""
     if not isinstance(body, dict):
         raise tl_predict.TLError("TL_INCONSISTENT_ARGS", 400,
-                                 "请求体必须是 JSON 对象")
+                                 'The request body must be a JSON object')
     curves = body.get("curves") or []
     sources = body.get("sources") or []
     if not isinstance(curves, list) or not isinstance(sources, list):
         raise tl_predict.TLError("TL_INCONSISTENT_ARGS", 400,
-                                 "curves/sources 必须是数组")
+                                 'curves/sources must be arrays')
     if len(curves) > MAX_CURVES:
         raise tl_predict.TLError(
             "TL_QUOTA", 400,
-            f"模板曲线 {len(curves)} 条超过上限 {MAX_CURVES}（不截断，E-04）",
+            f"{len(curves)} template curves exceeds the upper limit {MAX_CURVES} (not truncated, E-04)",
             limit=MAX_CURVES, got=len(curves))
     if len(sources) > MAX_SOURCES:
         raise tl_predict.TLError(
             "TL_QUOTA", 400,
-            f"源 {len(sources)} 个超过上限 {MAX_SOURCES}（不截断，E-04）",
+            f"{len(sources)} sources exceeds the upper limit {MAX_SOURCES} (not truncated, E-04)",
             limit=MAX_SOURCES, got=len(sources))
     if not curves and not sources:
         raise tl_predict.TLError("TL_INCONSISTENT_ARGS", 400,
-                                 "curves 与 sources 至少给一个")
+                                 'Give at least one of curves and sources')
     for i, c in enumerate(curves):
         if not isinstance(c, dict) or not c.get("template_id") or not c.get("band"):
             raise tl_predict.TLError(
                 "TL_INCONSISTENT_ARGS", 400,
-                f"curves[{i}] 需要 template_id 与 band")
+                f"curves[{i}] requires template_id and band")
     for i, s in enumerate(sources):
         if not isinstance(s, dict) or not s.get("transient_id"):
             raise tl_predict.TLError(
                 "TL_INCONSISTENT_ARGS", 400,
-                f"sources[{i}] 需要 transient_id")
+                f"sources[{i}] requires transient_id")
     return {"curves": curves, "sources": sources,
             "include_measured": bool(body.get("include_measured", True))}
 
@@ -93,17 +93,15 @@ def _err_entry(kind, *, code, message, **ids):
 
 
 def _engine_entry(kind, exc, **ids):
-    """E-30：引擎异常按 code 分派为部分成功条目（审核 P1-1：此前一律
-    TL_INTERNAL，E_DOMAIN/E_FILTER 的 code 与 context 在 API-8 里双双丢失，
-    前端无法出域判定卡）。未知引擎码按 ST-10 记日志后仍给 TL_INTERNAL。"""
+    "E-30: engine exceptions are dispatched by code into partial-success entries (review P1-1: previously everything was TL_INTERNAL, and E_DOMAIN/E_FILTER's code and context were both lost in API-8, so the frontend could not render a domain-verdict card). Unknown engine codes are logged per ST-10 and still given TL_INTERNAL."
     mapped = engine.ENGINE_CODE_MAP.get(exc.code)
     if mapped is None:
-        log.error("tmplib compare 未映射的引擎错误: %r", exc)
+        log.error('tmplib compare unmapped engine error: %r', exc)
         return _err_entry(kind, code="TL_INTERNAL",
-                          message="引擎内部错误（已记录）", **ids)
+                          message='Internal engine error (logged)', **ids)
     entry = _err_entry(kind, code=mapped[0], message=exc.message, **ids)
     if getattr(exc, "context", None):
-        entry["error"]["context"] = dict(exc.context)   # E-13：逐键展开
+        entry["error"]["context"] = dict(exc.context)   # E-13: expanded key by key
     return entry
 
 
@@ -117,7 +115,7 @@ def _template_for_source(transient_id: str, lib: dict) -> str | None:
         bound = entry.get("transient_id") \
             or (entry.get("extract") or {}).get("transient_id")
         if bound == transient_id and entry.get("origin") == "catalog":
-            return tid                     # 向导条目是该源自己的面，优先
+            return tid                     # Wizard entries are the source's own surfaces and take priority
         if bound == transient_id:
             best = best or tid
     if best:
@@ -162,13 +160,13 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
     known = cs.manifests(root)
     if template_id not in known:
         raise tl_predict.TLError("TL_TEMPLATE_UNKNOWN", 404,
-                                 f"模板 {template_id!r} 不存在")
+                                 f"Template {template_id!r} does not exist")
     spec = cs.TemplateSpec.from_yaml(known[template_id])   # ST-7
     stale = _stale_gate(template_id, spec, root)
     if stale:
         raise tl_predict.TLError(
             "TL_STALE", 409,
-            f"模板 {template_id} 的面已陈旧（{', '.join(stale)}），需先重建",
+            f"The surface of template {template_id} is stale ({', '.join(stale)}); rebuild it first",
             stale_because={"engine_inputs": stale,
                            "catalog_rows": None, "filter_vendor": None})
     lib = paths.read_library(root) or {}
@@ -179,18 +177,18 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
     one_plus = 1.0 + z
     t_lo, t_hi = float(surf.t_valid[0]), float(surf.t_valid[1])
 
-    # R-1（2026-10-05 作者裁定：平移补偏）：行时刻是相对库 t0 的观测秒，而
-    # 模板面的时间轴相对模板自己的 epoch_zero。两者不一致时（first_point
-    # 模板 sn2002ap/sn2006aj，实测偏移 ~1–2 d）送引擎取 K 的时刻与 t_valid
-    # 窗口判定都必须先平移到模板零点系：t_tpl = t_cat − offset
-    # （offset = 模板零点 − 库 t0，与 predict.resolve_time_origin 同口径）。
-    # 偏移非零 ⇒ alerts/notes 显形（CA-14 族：time-origin-not-event）。
+    # R-1 (the author's 2026-10-05 ruling: shift compensation): row epochs are observer-frame seconds relative to the catalog's t0, while
+    # the template surface's time axis is relative to the template's own epoch_zero. When the two disagree (the first_point
+    # templates sn2002ap/sn2006aj, measured offsets ~1–2 d), both the epoch sent to the engine for K and the t_valid
+    # window verdict must first be shifted into the template-zero frame: t_tpl = t_cat − offset
+    # (offset = the template zero − the catalog t0, the same convention as predict.resolve_time_origin).
+    # A non-zero offset ⇒ alerts/notes surface it (the CA-14 family: time-origin-not-event).
     tz = tl_predict.resolve_time_origin(spec, None, transient, root)
     zero_mjd, cat_mjd = tz.get("t_zero_mjd"), tz.get("catalog_t0_mjd")
     offset_days = (round(float(zero_mjd) - float(cat_mjd), 10)
                    if zero_mjd is not None and cat_mjd is not None else 0.0)
 
-    # 取数配方：条目登记值优先（F-52 同口径）；显式配对无配方 ⇒ raw+drop
+    # The extract recipe: entry-registered values first (F-52's same convention); explicit pairing without a recipe ⇒ raw+drop
     recipe = entry.get("extract") or {}
     try:
         csv_rows, ledger, _ = extract.build_rowset(
@@ -204,7 +202,7 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
     except extract.SourceRejected as e:
         raise tl_predict.TLError(
             "TL_DATA", 422,
-            f"null_system_policy=drop-source：{e} ⇒ 整源作废（F-10）")
+            f"null_system_policy=drop-source: {e} ⇒ the whole source is discarded (F-10)")
 
     det_rows, ul_rows, n_discard = _split_rows(csv_rows)
     conv = cs.SystemConverter(bank)
@@ -219,23 +217,23 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
     for band in sorted(by_band):
         rows_b = by_band[band]
         if band not in surf.bands:
-            # 不在面上的波段（库行比出厂表多波段是常态）⇒ 与 indomain 同口径，
-            # 不调引擎（否则整批 E_DOMAIN 淹没真实边缘情形）
+            # Bands not on the surface (catalog rows having more bands than the shipped table is normal) ⇒ the same convention as indomain,
+            # without calling the engine (otherwise the whole batch drowns in E_DOMAIN, swamping real edge cases)
             for r in rows_b:
                 failed.append({"t_obs_s": r[0], "band": band,
                                "reason": "not-on-surface"})
             continue
         t_obs_days = np.asarray([r[0] / 86400.0 for r in rows_b], float)
-        t_rest = (t_obs_days - offset_days) / one_plus      # R-1：模板零点系
+        t_rest = (t_obs_days - offset_days) / one_plus      # R-1: the template-zero frame
         in_win = (t_rest >= t_lo) & (t_rest <= t_hi)
         for r, t_r, ok in zip(rows_b, t_rest, in_win):
-            if not ok:                        # 逐点标记，不入曲线（模板层同口径）
+            if not ok:                        # Marked point by point, not entered into the curve (the template layer's same convention)
                 clipped.append({"t_obs_s": r[0], "band": band,
                                 "reason": "out-of-t_valid"})
         idx = np.nonzero(in_win)[0]
         if idx.size == 0:
             continue
-        # Vega/ST → AB（服务端，ST-9；E_Cfg 的波段整带记 failed）
+        # Vega/ST → AB (server-side, ST-9; E_Cfg's bands are recorded whole-band as failed)
         try:
             mags_ab = [float(conv.to_ab(np.asarray([rows_b[i][1]]),
                                         rows_b[i][3], band=band)[0])
@@ -282,21 +280,17 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
 
     notes, alerts = [], []
     if offset_days:
-        # R-1 平移补偏的显形（CA-14 族 time-origin-not-event；与 P1 域判级同码）
+        # R-1's shift compensation made visible (the CA-14 family's time-origin-not-event; the same code as P1's domain tier)
         alerts.append("CA-14")
-        notes.append(f"模板零点 ≠ 库 t0（epoch_zero=first_point，偏移 "
-                     f"{offset_days:+.4g} d）：K 与 t_valid 窗口已按平移补偏后的"
-                     "时刻取值（R-1 裁定口径，2026-10-05）；t_obs_s 仍相对库 t0 "
-                     "回显，t_rest_s 为模板零点系")
+        notes.append(f"The template zeropoint ≠ the library t0 (epoch_zero=first_point, offset {offset_days:+.4g} d): K and the t_valid window are taken at the times after the shift compensation (the R-1 ruling convention, 2026-10-05); t_obs_s is still echoed relative to the library t0, and t_rest_s is in the template-zeropoint system")
     if not (spec.reddening or {}).get("mw_removed"):
-        # 与 P1 域判级的 absolute-mag-not-intrinsic 同族（CA-05）：raw 行集
-        # 的 M_meas 含银消，不是内禀绝对星等
+        # Same family as P1's domain tier's absolute-mag-not-intrinsic (CA-05): the raw row set's
+        # M_meas contains Galactic extinction and is not an intrinsic absolute magnitude
         alerts.append("CA-05")
-        notes.append("该模板表未扣银消（mw_removed=false）：M_meas 含银消，"
-                     "不是内禀绝对星等（与同面模板曲线的口径一致）")
+        notes.append('This template table is not corrected for Galactic extinction (mw_removed=false): M_meas includes Galactic extinction and is not the intrinsic absolute magnitude (consistent with the methodology of the template curves of the same surface)')
     mu = None
     try:
-        mu = mudelta.compute_mu(spec, transient, entry)   # Δμ 对照（POS-9）
+        mu = mudelta.compute_mu(spec, transient, entry)   # The Δμ reference (POS-9)
     except Exception:
         mu = None
 
@@ -306,7 +300,7 @@ def kcorrected_measured(transient_id: str, template_id: str, *,
         "z": z, "rowset": recipe.get("rowset", "raw"),
         "distance_modulus_engine": mu_engine,
         "mu": mu,
-        # R-1：K 取值时刻相对库 t0 的平移量（模板零点 − 库 t0，天；0 = 同零点）
+        # R-1: K's evaluation epoch's shift relative to the catalog t0 (the template zero − the catalog t0, in days; 0 = the same zero)
         "k_time_offset_days": offset_days,
         "points": {"detections": detections, "upper_limits": upper_limits,
                    "clipped": clipped, "failed": failed},
@@ -373,12 +367,12 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
     (transient_dict|None, rows) fetched by the route layer; `catalogs` /
     `rows_hashes` are the predict-path companions keyed by template_id."""
     base = Path(root) if root is not None else paths.library_root()
-    cs = engine.require()   # 全部分支都要引擎；不可用由路由层 available() 前置
+    cs = engine.require()   # Every branch needs the engine; unavailability is pre-gated by the route layer's available()
     try:
         lib = paths.read_library(base) or {}
     except ValueError:
         lib = {}
-    # ST-15/E-20：vendor 漂移不阻断，但每条涉及引擎通带的曲线都要显形（CA-01）
+    # ST-15/E-20: vendor drift does not block, but every curve touching engine passbands must surface it (CA-01)
     try:
         vendor_ok = guard.vendor_axis(base).get("ok")
     except Exception:
@@ -401,10 +395,10 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
                 "template-prediction", e, template_id=tid,
                 band=item.get("band")))
         except Exception as e:
-            log.error("tmplib compare 模板曲线未知异常: %r", e)   # ST-10
+            log.error('tmplib compare template-curve unknown exception: %r', e)   # ST-10
             curves_out.append(_err_entry(
                 "template-prediction", code="TL_INTERNAL",
-                message="内部错误（已记录）",
+                message='Internal error (logged)',
                 template_id=tid, band=item.get("band")))
 
     for item in req["sources"]:
@@ -413,7 +407,7 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
         if transient is None:
             curves_out.append(_err_entry(
                 "measured", code=_SOURCE_TEMPLATE_CODES["unknown"],
-                message=f"源 {sid!r} 不存在", transient_id=sid))
+                message=f"Source {sid!r} does not exist", transient_id=sid))
             continue
         if req["include_measured"]:
             try:
@@ -425,18 +419,17 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
             except cs.ChromaShiftError as e:
                 curves_out.append(_engine_entry("measured", e, transient_id=sid))
             except Exception as e:
-                log.error("tmplib compare 实测序列未知异常: %r", e)   # ST-10
+                log.error('tmplib compare observed-sequence unknown exception: %r', e)   # ST-10
                 curves_out.append(_err_entry(
                     "measured", code="TL_INTERNAL",
-                    message="内部错误（已记录）", transient_id=sid))
+                    message='Internal error (logged)', transient_id=sid))
         tid = item.get("template_id") or _template_for_source(sid, lib)
         if not tid:
-            # F-23/W-24：无模板的源没有面可取 K ⇒ 逐条标 ✕，不是请求失败
+            # F-23/W-24: template-less sources have no surface to take K from ⇒ marked ✕ row by row, not a request failure
             curves_out.append(_err_entry(
                 "kcorrected-measured",
                 code=_SOURCE_TEMPLATE_CODES["no-template"],
-                message=f"源 {sid} 在模板库里没有自己的模板：没有面可取 K，"
-                        "该源不参与 K 改正（实测点仍给出）",
+                message=f"Source {sid} has no template of its own in the template library: there is no surface from which to take K, and this source does not participate in the K-correction (measured points are still given)",
                 transient_id=sid))
             continue
         try:
@@ -450,22 +443,19 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
             curves_out.append(_engine_entry(
                 "kcorrected-measured", e, transient_id=sid, template_id=tid))
         except Exception as e:
-            log.error("tmplib compare K 改正序列未知异常: %r", e)   # ST-10
+            log.error('tmplib compare K-correction sequence unknown exception: %r', e)   # ST-10
             curves_out.append(_err_entry(
                 "kcorrected-measured", code="TL_INTERNAL",
-                message="内部错误（已记录）",
+                message='Internal error (logged)',
                 transient_id=sid, template_id=tid))
 
-    notes = ["部分成功协议（A-6）：单条失败只标该条 state=error，"
-             "其余照常；μ 一律引擎值，库 gext_distmod 仅作 Δμ 对照（F-21'）"]
+    notes = ["Partial-success protocol (A-6): a single failure marks only that entry state=error and the rest proceed as usual; μ is always the engine value, and the library gext_distmod serves only as a Δμ cross-check (F-21')"]
     if vendor_ok is False:
-        # ST-15/E-20/TXT-10：漂移不阻断，逐曲线显形 + 一条总说明
+        # ST-15/E-20/TXT-10: drift does not block; surfaced per curve + one overall note
         for c in curves_out:
             if c.get("state") != "error":
                 c.setdefault("alerts", []).append("CA-01")
-        notes.append("引擎的通带快照取自本库的 filters.json，记录 sha 与现文件"
-                     "不一致（CA-01）：K 改正按快照计算；处置在引擎侧重跑 "
-                     "vendor 脚本，本功能无权改引擎数据。")
+        notes.append("The engine's passband snapshot is taken from this library's filters.json, and its recorded sha does not match the current file (CA-01): the K-correction is computed from the snapshot; the remedy is to rerun the vendor script on the engine side, and this feature has no authority to modify engine data.")
     return {
         "code": "TL_OK",
         "curves": tl_predict._sanitize(curves_out),
@@ -477,6 +467,5 @@ def run(req: dict, *, source_data: dict, catalogs: dict, rows_hashes: dict,
             "host_max_curves": MAX_CURVES,
             "host_max_sources": MAX_SOURCES,
         },
-        "notes": ["部分成功协议（A-6）：单条失败只标该条 state=error，"
-                  "其余照常；μ 一律引擎值，库 gext_distmod 仅作 Δμ 对照（F-21'）"],
+        "notes": ["Partial-success protocol (A-6): a single failure marks only that entry state=error and the rest proceed as usual; μ is always the engine value, and the library gext_distmod serves only as a Δμ cross-check (F-21')"],
     }

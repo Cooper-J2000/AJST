@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""
-ETL: 将 catadata/ 中的 CSV + JSON 数据导入 PostgreSQL。
-
-用法:
-  python3 etl.py                    # 全量重建（清空所有数据重灌）
-  python3 etl.py --sync             # 增量同步：只更新新增或变动的源
-  python3 etl.py --transient EPXXX  # 只更新指定源（支持多个）
-  python3 etl.py --dump             # 库 → 文件（纯导出，不动任何文件）
-  python3 etl.py --dump --prune     # 导出后把孤儿文件/陈旧 CSV 移到 backups/dump_prune_<时间>/
-"""
+'ETL: import the CSV + JSON data under catadata/ into PostgreSQL. Usage: python3 etl.py # full rebuild (wipe all data and re-ingest) python3 etl.py --sync # incremental sync: only update new or changed sources python3 etl.py --transient EPXXX # only update the specified sources (multiple allowed) python3 etl.py --dump # database → files (pure export, touches no files) python3 etl.py --dump --prune # after export, move orphan files/stale CSVs to backups/dump_prune_<time>/'
 import argparse
 import csv
 import json
@@ -34,17 +25,17 @@ SPECTRA_DIR = os.path.join(DATA_DIR, 'spectra')
 DENIED_TSV = os.path.join(DATA_DIR, 'audit', 'denied.tsv')
 MJD_EPOCH = datetime(1858, 11, 17)
 
-# ─── 已否证源保护（2026-10-30）───────────────────────────────────────────
-# 背景：源被维护者裁定删除后，`info/`、`lc/` 文件已 git rm，库里也删了记录，
-# 但 etl 的触发条件是「文件存在」——万一文件被误恢复（重新导入、误 checkout、
-# 从旧备份捞回，见 Issue #183），全量重建与 --sync 都会把它当新源灌回库，
-# 网页端又冒出来，而且没人知道它此前已被否证。
-# 这里把 `audit/denied.tsv` 作为硬闸：名单里的源一律不入库，无论文件在不在。
+# Refuted-source protection (2026-10-30)
+# Background: after a maintainer rules a source deleted, its `info/` and `lc/` files are git rm'd and its database record is deleted,
+# but etl's trigger condition is "the file exists" — if the files are ever accidentally restored (re-import, wrong checkout,
+# fished out of an old backup, see Issue #183), both the full rebuild and --sync would pour it back as a new source,
+# it would resurface on the web, and nobody would know it had already been refuted.
+# `audit/denied.tsv` is therefore a hard gate: sources on the list are never ingested, files present or not.
 _DENIED_CACHE = None
 
 
 def denied_ids(refresh=False):
-    """读取 audit/denied.tsv 的 source_id 集合（模块级缓存）。"""
+    'Read the source_id set of audit/denied.tsv (module-level cache).'
     global _DENIED_CACHE
     if _DENIED_CACHE is not None and not refresh:
         return _DENIED_CACHE
@@ -60,7 +51,7 @@ def denied_ids(refresh=False):
     _DENIED_CACHE = out
     return out
 
-# CSV 列名到模型字段的映射
+# The mapping from CSV column names to model fields
 CSV_FIELD_MAP = {
     'time': 'time', 'time_err': 'time_err', 'time_unit': 'time_unit',
     'mjd': 'mjd',
@@ -80,17 +71,17 @@ BOOL_FIELDS = {'gext_corr', 'upperlimit', 'discard'}
 FLOAT_FIELDS = {'time', 'time_err', 'mjd', 'flux_density', 'flux_density_err',
                 'gext_Alambda', 'mag_gextcor', 'mag_gextcor_err',
                 'flux_density_gextcor', 'flux_density_gextcor_err', 'weights'}
-# ===================== 一致性检查 / 孤儿清理（2026-09-25）=====================
-# 为什么需要：--dump 只写不删，而全量重建/--sync 以"文件存在"为触发条件
-# （needs_update() 对库里不存在的源返回 True；from_dump 对 0 点源跳过写 CSV）。
-# 于是"删掉一个源 / 删光某源的点"会被下一次重建或同步悄悄撤销。下面把识别与
-# 安全闸都做成纯函数（好测、不连库），清理动作可逆（移到 backups/ 而不是删）。
-PRUNE_MAX_ABS = 50        # 孤儿绝对数上限
-PRUNE_MAX_FRAC = 0.20     # 或"现有源数"的这个比例，取两者较大者作为阈值
+# Consistency check / orphan cleanup (2026-09-25)
+# Why it is needed: --dump only writes and never deletes, while the full rebuild/--sync trigger on "the file exists"
+# (needs_update() returns True for sources absent from the database; from_dump skips writing the CSV for 0-point sources).
+# So "delete a source / delete all of a source's points" would be quietly undone by the next rebuild or sync. Identification and the
+# safety gate are both pure functions (easy to test, no database), and cleanup is reversible (moved to backups/, not deleted).
+PRUNE_MAX_ABS = 50        # The orphan absolute-count cap
+PRUNE_MAX_FRAC = 0.20     # or this fraction of the "existing source count", taking the larger as the threshold
 
 
 def list_data_files(info_dir=None, lc_dir=None):
-    """扫描数据目录，返回 (info 文件 dict: id->路径, lc 文件 dict: id->路径)。"""
+    'Scan the data directory, return (info file dict: id->path, lc file dict: id->path).'
     info_dir = info_dir or INFO_DIR
     lc_dir = lc_dir or LC_DIR
 
@@ -106,14 +97,14 @@ def list_data_files(info_dir=None, lc_dir=None):
 
 
 def find_orphan_files(db_ids, info_files, lc_files):
-    """孤儿 = 有 info/lc 文件但库里没有该源 → 重建/--sync 会把它当新源重新建出来。"""
+    'Orphans = info/lc files exist but the database has no such source → a rebuild/--sync would recreate them as new sources.'
     oi = sorted(pth for tid, pth in info_files.items() if tid not in db_ids)
     ol = sorted(pth for tid, pth in lc_files.items() if tid not in db_ids)
     return oi, ol
 
 
 def find_stale_lc_files(empty_ids, lc_files):
-    """陈旧 CSV = 库里有该源但光变点为 0，而文件里仍有数据行（读不了的文件跳过）。"""
+    'Stale CSVs = the source exists in the database but has 0 light-curve points, while the file still has data rows (unreadable files are skipped).'
     stale = []
     for tid in sorted(empty_ids):
         pth = lc_files.get(tid)
@@ -121,7 +112,7 @@ def find_stale_lc_files(empty_ids, lc_files):
             continue
         try:
             with open(pth, newline='') as f:
-                rows = sum(1 for _ in csv.reader(f)) - 1     # 减去表头
+                rows = sum(1 for _ in csv.reader(f)) - 1     # Subtract the header
         except OSError:
             continue
         if rows > 0:
@@ -130,27 +121,20 @@ def find_stale_lc_files(empty_ids, lc_files):
 
 
 def prune_allowed(n_orphans, n_db, force=False):
-    """安全闸：孤儿过多时拒绝清理（防库处于半空状态时把文件库整片搬走）。
-
-    两条判据：库里 0 个源（典型的"清库后导入中断"）→ 一律拒绝；否则孤儿数不得超过
-    max(50, 现有源数×0.2)。要越过请显式加 --prune-force。
-    """
+    'Safety gate: refuse pruning when there are too many orphans (prevents moving the whole file library away while the database is half-empty). Two criteria: 0 sources in the database (typical "import interrupted after a wipe") → always refuse; otherwise the orphan count must not exceed max(50, 0.2 × existing sources). To override, explicitly add --prune-force.'
     if force:
         return True, ''
     if n_db == 0:
-        return False, (f'库中 0 个源（半空状态）却有 {n_orphans} 个孤儿文件：'
-                       f'疑似清库后导入未完成，拒绝清理。确认无误后加 --prune-force')
+        return False, (f"The database has 0 sources (half-empty state) but {n_orphans} orphan files: suspected unfinished import after a database wipe, refusing to prune. Add --prune-force once you have confirmed everything is correct.")
     frac = int(n_db * PRUNE_MAX_FRAC)
     limit = max(PRUNE_MAX_ABS, frac)
     if n_orphans > limit:
-        return False, (f'孤儿 {n_orphans} 个 > 阈值 {limit}'
-                       f'（= max({PRUNE_MAX_ABS}, {PRUNE_MAX_FRAC:.0%} × 现有 {n_db} 源)）：'
-                       f'拒绝自动清理。确认库不是半空状态后加 --prune-force')
+        return False, (f"{n_orphans} orphans > threshold {limit} (= max({PRUNE_MAX_ABS}, {PRUNE_MAX_FRAC:.0%} × {n_db} existing sources)): automatic prune refused. Add --prune-force once you have confirmed the database is not in a half-empty state.")
     return True, ''
 
 
 def prune_backup_dir(data_dir=None, now=None):
-    """prune 是搬家不是删除：所有文件移到 <data>/backups/dump_prune_<YYYYmmdd_HHMM>/。"""
+    'prune is relocation, not deletion: all files are moved to <data>/backups/dump_prune_<YYYYmmdd_HHMM>/.'
     stamp = (now or datetime.now()).strftime('%Y%m%d_%H%M')
     return os.path.join(data_dir or DATA_DIR, 'backups', f'dump_prune_{stamp}')
 
@@ -163,9 +147,7 @@ def parse_bool(val):
 
 
 def canon_nested(obj):
-    """嵌套容器键排序规范化（extra_data/host_galaxy 等）：
-    PostgreSQL jsonb 按键长+字节序存储，读出顺序随键集合变化而漂移；
-    dump 时统一按字母序输出，保证后续单行改动不再引发整段键序 diff 噪声。"""
+    'Nested-container key-order normalization (extra_data/host_galaxy etc.): PostgreSQL jsonb stores by key length + byte order, and the read-back order drifts as the key set changes; on dump, output uniformly in alphabetical order so that later single-row edits no longer trigger whole-block key-order diff noise.'
     if isinstance(obj, dict):
         return {k: canon_nested(obj[k]) for k in sorted(obj)}
     if isinstance(obj, list):
@@ -183,14 +165,14 @@ def parse_float(val):
 
 
 def get_file_mtime(path):
-    """获取文件最后修改时间戳"""
+    "Get the file's last-modified timestamp"
     try:
         return os.path.getmtime(path)
     except OSError:
         return 0
 
 
-# ─── 时间单位 → 秒（供 import_one_lightcurve 的内联换算使用） ───
+# Time unit → seconds (for import_one_lightcurve's inline conversion)
 TIME_UNIT_MAP = {
     's': 1, 'sec': 1, 'second': 1, 'seconds': 1,
     'min': 60, 'm': 60, 'minute': 60, 'minutes': 60,
@@ -200,7 +182,7 @@ TIME_UNIT_MAP = {
 
 
 def list_available_tids():
-    """扫描 info/ 和 lc/ 目录，找出所有可用的 transient ID"""
+    'Scan the info/ and lc/ directories, find all available transient IDs'
     tids = set()
     if os.path.isdir(INFO_DIR):
         for f in os.listdir(INFO_DIR):
@@ -214,7 +196,7 @@ def list_available_tids():
 
 
 def needs_update(tid):
-    """检查某个源是否需要更新（文件比 DB 新，或者 DB 中不存在）"""
+    'Check whether a source needs updating (file newer than the DB, or the source absent from the DB)'
     info_file = os.path.join(INFO_DIR, f'{tid}.json')
     lc_file = os.path.join(LC_DIR, f'{tid}.csv')
     info_mtime = get_file_mtime(info_file)
@@ -225,18 +207,18 @@ def needs_update(tid):
     try:
         t = sess.query(Transient).filter(Transient.id == tid).first()
         if t is None:
-            return True  # DB 中不存在，需要新建
-        # updated_at 为 naive UTC，按 UTC 求 epoch 与文件 mtime 比较
+            return True  # Absent from the DB, needs creating
+        # updated_at is naive UTC; the epoch is computed in UTC and compared with the file's mtime
         db_updated = t.updated_at.replace(tzinfo=timezone.utc).timestamp() if t.updated_at else 0
-        return latest_file_mtime > db_updated + 1  # 1秒容差
+        return latest_file_mtime > db_updated + 1  # A 1-second tolerance
     finally:
         sess.close()
 
 
-# ===================== 导入函数 =====================
+# Import functions
 
 def import_filters(sess, force=False):
-    """导入滤波器定义（幂等 upsert）"""
+    'Import filter definitions (idempotent upsert)'
     if not os.path.exists(FILTERS_FILE):
         print('[SKIP] filters.json not found')
         return
@@ -268,9 +250,9 @@ def import_filters(sess, force=False):
 
 
 def import_one_transient(sess, tid):
-    """导入单个暂现源的 info JSON"""
+    "Import a single transient's info JSON"
     if tid in denied_ids():
-        print(f'  [SKIP] {tid}: 在 audit/denied.tsv（已否证的源不得重建入库）')
+        print(f"[SKIP] {tid}: in audit/denied.tsv (refuted sources must not be rebuilt into the database)")
         return False
     info_file = os.path.join(INFO_DIR, f'{tid}.json')
     if not os.path.exists(info_file):
@@ -279,7 +261,7 @@ def import_one_transient(sess, tid):
     with open(info_file) as f:
         data = json.load(f)
 
-    # 解析 T0（一律按 UTC 原样存储：带时区标记也只取时间字面值，不做任何转换）
+    # Parse T0 (always stored as UTC verbatim: even with a timezone marker only the time literal is taken, no conversion)
     t0 = None
     if data.get('T0'):
         try:
@@ -310,12 +292,12 @@ def import_one_transient(sess, tid):
         t.aliases = data.get('alias') or []
         t.comment = data.get('comment')
         t.sub_tag = data.get('sub_tag') or []
-        # 键存在才动：dict 替换、null 清空；缺键说明是旧格式文件，保持原值
+        # Act only when the key exists: a dict replaces, null clears; a missing key means an old-format file, keep the original value
         if 'extra_data' in data:
             t.extra_data = data['extra_data'] if isinstance(data['extra_data'], dict) else {}
         t.updated_at = utcnow()
-        extinction.refresh_ebv(t)      # 坐标建立/变更 → 刷新 E(B-V) 缓存
-        refresh_distmod(t)             # 红移建立/变更 → 刷新距离模数缓存
+        extinction.refresh_ebv(t)      # Coordinates created/changed → refresh the E(B-V) cache
+        refresh_distmod(t)             # Redshift created/changed → refresh the distance-modulus cache
     else:
         t = Transient(
             id=tid, ra=parse_float(data.get('ra')), dec=parse_float(data.get('dec')),
@@ -334,16 +316,16 @@ def import_one_transient(sess, tid):
             extra_data=data.get('extra_data') if isinstance(data.get('extra_data'), dict) else {},
         )
         sess.add(t)
-        extinction.refresh_ebv(t)      # 坐标建立 → 计算 E(B-V) 缓存
-        refresh_distmod(t)             # 红移 → 距离模数缓存
+        extinction.refresh_ebv(t)      # Coordinates created → compute the E(B-V) cache
+        refresh_distmod(t)             # Redshift → the distance-modulus cache
     sess.flush()
 
-    # 该源的主/副 tag 登记进索引表（幂等；缺失描述留空）
+    # Register the source's primary/secondary tags into the index table (idempotent; missing descriptions left empty)
     register_tags(sess, t.tags, 'main')
     register_tags(sess, t.sub_tag, 'sub')
 
-    # 研究文章：info JSON 含 articles 字段时对该源做全量替换（与光变一致；
-    # 字段缺失说明是旧格式文件，不动库中现有条目）
+    # Research articles: when the info JSON carries an articles field, do a full replacement for this source (same as the light curve;
+    # a missing field means an old-format file, leaving the database's existing entries untouched)
     if 'articles' in data:
         sess.query(Article).filter(Article.transient_id == tid).delete()
         for item in data.get('articles') or []:
@@ -352,7 +334,7 @@ def import_one_transient(sess, tid):
             if not name or not url:
                 continue
             src = item.get('source')
-            # 来源归一：literature-mining / arxiv 一律写为 bot（统一显示口径）
+            # Source normalization: literature-mining / arxiv are always written as bot (a unified display convention)
             if str(src or '').strip().lower() in ('literature-mining', 'arxiv'):
                 src = 'bot'
             sess.add(Article(
@@ -362,7 +344,7 @@ def import_one_transient(sess, tid):
             ))
         sess.flush()
 
-    # 宿主星系：info JSON 含 host_galaxy 字段时 upsert（null = 删除该源的宿主记录）
+    # Host galaxy: upsert when the info JSON carries a host_galaxy field (null = delete the source's host record)
     if 'host_galaxy' in data:
         hg = data['host_galaxy']
         sess.query(HostGalaxy).filter(HostGalaxy.transient_id == tid).delete()
@@ -378,35 +360,35 @@ def import_one_transient(sess, tid):
                 comment=hg.get('comment'), source=hg.get('source'),
             )
             sess.add(host)
-            extinction.refresh_ebv(host)   # 坐标建立 → 计算 E(B-V) 缓存
-            refresh_distmod(host)          # 红移 → 距离模数缓存
+            extinction.refresh_ebv(host)   # Coordinates created → compute the E(B-V) cache
+            refresh_distmod(host)          # Redshift → the distance-modulus cache
         sess.flush()
     return True
 
 
 def import_one_lightcurve(sess, tid):
-    """导入单个暂现源的光变 CSV"""
+    "Import a single transient's light-curve CSV"
     if tid in denied_ids():
-        print(f'  [SKIP] {tid}: 在 audit/denied.tsv（已否证的源不得重建入库）')
+        print(f"[SKIP] {tid}: in audit/denied.tsv (refuted sources must not be rebuilt into the database)")
         return 0, 0
     lc_file = os.path.join(LC_DIR, f'{tid}.csv')
     if not os.path.exists(lc_file):
         return 0, 0
 
-    # 确保 transient 存在
+    # Ensure the transient exists
     t = sess.query(Transient).filter(Transient.id == tid).first()
     if not t:
         print(f'  [WARN] {tid}: LC file exists but no info JSON, creating stub')
         t = Transient(id=tid)
         sess.add(t)
-        extinction.refresh_ebv(t)      # 无坐标 → 置 None
+        extinction.refresh_ebv(t)      # No coordinates → set None
         sess.flush()
 
-    # 删除旧光变数据（该源的全量替换）
+    # Delete the old light-curve data (a full replacement for this source)
     sess.query(Lightcurve).filter(Lightcurve.transient_id == tid).delete()
     sess.flush()
 
-    t0_mjd = t0_to_mjd(t.t0)   # 有 T0 时逐行补齐 MJD（权威时间列）
+    t0_mjd = t0_to_mjd(t.t0)   # When T0 exists, backfill MJD row by row (the authoritative time column)
     count = 0
     errors = 0
     with open(lc_file, newline='', encoding='utf-8-sig') as f:
@@ -424,12 +406,12 @@ def import_one_lightcurve(sess, tid):
                         setattr(lc, model_field, parse_float(val))
                     else:
                         setattr(lc, model_field, val)
-                # 时间单位统一转为秒
+                # Time units uniformly converted to seconds
                 if lc.time_unit and lc.time_unit.lower().strip() != 's':
                     factor = TIME_UNIT_MAP.get(lc.time_unit.lower().strip())
                     if factor is None:
-                        # 未知单位：不换算、保留原始单位标注（不能谎报为 's'，
-                        # 否则时间数量级被静默改错）；下游对未知单位会跳过
+                        # Unknown units: no conversion, keep the original unit label (never misreport as 's',
+                        # which would silently change the time's order of magnitude); downstream skips unknown units
                         print(f'  [WARN] {tid}: unknown time_unit '
                               f'{lc.time_unit!r}, time values kept unconverted')
                     else:
@@ -437,9 +419,9 @@ def import_one_lightcurve(sess, tid):
                             if lc.time is not None: lc.time *= factor
                             if lc.time_err is not None: lc.time_err *= factor
                         lc.time_unit = 's'
-                # 流量/星等保留原始值与原始单位（mag/uJy/Jy/cgs/mJy 原样入库），
-                # mJy 统一在银河系消光改正后写入 flux_density_gextcor 列
-                # MJD 权威时间列：CSV 未带 mjd 列时由 time + T0 补齐（无 T0 留空）
+                # Flux/magnitudes keep their original values and units (mag/uJy/Jy/cgs/mJy ingested as-is);
+                # mJy is uniformly written into the flux_density_gextcor column after Galactic extinction correction
+                # The authoritative MJD time column: when the CSV has no mjd column, backfill from time + T0 (blank without T0)
                 if lc.mjd is None and t0_mjd is not None and lc.time is not None:
                     lc.mjd = t0_mjd + lc.time / 86400.0
                 sess.add(lc)
@@ -453,11 +435,7 @@ def import_one_lightcurve(sess, tid):
 
 
 def import_spectra(sess):
-    """全量重建后：扫描 catadata/spectra/ 重建 spectra 表索引。
-    光谱文件是权威存储（上传/删除时文件与库记录同步维护），
-    此处只做 文件→库 的索引重建；transient 不存在的目录跳过。
-    银河系消光改正谱（文件内 gext_corr=true）是依附原始谱的二级产物：
-    两遍扫描，先建父行再按 parent_filename 回挂 parent_id。"""
+    'After a full rebuild: scan catadata/spectra/ and rebuild the spectra table index. Spectrum files are the authoritative storage (maintained in sync with database records on upload/delete); this step only rebuilds the file→database index; directories whose transient does not exist are skipped. Galactic-extinction-corrected spectra (gext_corr=true inside the file) are secondary products attached to an original spectrum: two passes — create parent rows first, then attach parent_id by parent_filename.'
     if not os.path.isdir(SPECTRA_DIR):
         print('  [SKIP] spectra dir not found')
         return
@@ -498,7 +476,7 @@ def import_spectra(sess):
             spec_type=(sp.get('spec_type') or 'transient')
                       if sp.get('spec_type') in ('transient', 'host', 'mix')
                       else 'transient',
-            # 波长类型：vacuum/air，缺失/非法 → NULL（留空按空气波长处理）
+            # Wavelength type: vacuum/air; missing/invalid → NULL (blank treated as air wavelength)
             wavelength_type=(sp.get('wavelength_type')
                              if sp.get('wavelength_type') in ('vacuum', 'air')
                              else None),
@@ -528,7 +506,7 @@ def import_spectra(sess):
                 errors += 1
                 if errors <= 3:
                     print(f'  [ERROR] spectra {tid}/{fname}: {e}')
-        # 第一遍：非改正文件建父行
+        # First pass: non-corrected files create parent rows
         id_by_filename = {}
         for fname, obj_name, sp in parsed:
             if sp.get('gext_corr'):
@@ -543,7 +521,7 @@ def import_spectra(sess):
                 errors += 1
                 if errors <= 3:
                     print(f'  [ERROR] spectra {tid}/{fname}: {e}')
-        # 第二遍：改正文件回读 parent_filename 挂父行
+        # Second pass: corrected files re-read parent_filename to attach to parents
         for fname, obj_name, sp in parsed:
             if not sp.get('gext_corr'):
                 continue
@@ -566,7 +544,7 @@ def import_spectra(sess):
 
 
 def ensure_default_tags(sess):
-    """创建默认标签（幂等）。主 tag 层（kind='main'）。"""
+    "Create the default tags (idempotent). Primary tag layer (kind='main')."
     default_tags = [
         ('fxt', 'EP/FXT fast X-ray transient', '#e74c3c'),
         ('grb', 'Gamma-ray burst', '#3498db'),
@@ -581,7 +559,7 @@ def ensure_default_tags(sess):
 
 
 def import_tags(sess, force=False):
-    """从 catadata/tags.json 导入 tag 索引（幂等 upsert；force 时描述/颜色以文件为准）"""
+    'Import the tag index from catadata/tags.json (idempotent upsert; with force, description/color follow the file)'
     if not os.path.exists(TAGS_FILE):
         print('[SKIP] tags.json not found')
         return
@@ -610,7 +588,7 @@ def import_tags(sess, force=False):
 
 
 def register_used_tags(sess):
-    """把 transients 表现役的主/副 tag 全部登记进索引表（缺失描述留空，幂等）"""
+    'Register all active primary/secondary tags of the transients table into the index table (missing descriptions left empty, idempotent)'
     main_rows = sess.execute(text(
         "SELECT DISTINCT elem FROM transients, LATERAL "
         "jsonb_array_elements_text(tags) elem "
@@ -625,7 +603,7 @@ def register_used_tags(sess):
 
 
 def dump_tags(sess):
-    """将 tag 索引表写回 catadata/tags.json（--dump 的一部分；全量覆盖）"""
+    'Write the tag index table back to catadata/tags.json (part of --dump; full overwrite)'
     rows = sess.query(Tag).order_by(Tag.kind, Tag.name).all()
     out = [{'name': r.name, 'kind': r.kind, 'description': r.description,
             'color': r.color} for r in rows]
@@ -636,8 +614,7 @@ def dump_tags(sess):
 
 
 def dump_filters(sess):
-    """将数据库中的滤波器定义写回 filters.json（--dump 的一部分）。
-    保留文件中原有条目的顺序，新条目按 id 排序追加。"""
+    "Write the database's current filter definitions back to filters.json (part of --dump). The order of pre-existing entries in the file is preserved; new entries are appended sorted by id."
     rows = {r.id: r for r in sess.query(FilterDef).all()}
     old = {}
     if os.path.exists(FILTERS_FILE):
@@ -659,18 +636,13 @@ def dump_filters(sess):
             out[fid]['extra_data'] = r.extra_data
     with open(FILTERS_FILE, 'w') as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
-        # 注意：filters.json 历史无末尾换行，且 tmplibrary 引擎按 sha256 钉住本文件
-        # （filter_vendor 守卫 CA-01），**不得**追加换行——保持字节一致
+        # Note: filters.json historically has no trailing newline, and the tmplibrary engine pins this file by sha256
+        # (the filter_vendor guard CA-01), so **never** append a newline — keep it byte-identical
     print(f'  [OK] Filters dumped: {len(out)} entries')
 
 
 def from_dump(sess, prune=False, prune_force=False):
-    """将数据库当前内容导出回 catadata/ 文件。
-
-    导出后做一致性检查：报告孤儿文件（库中已无该源）与陈旧 CSV（库中 0 点但文件有行）。
-    prune=True 时把它们移到 backups/dump_prune_<时间>/（可逆）；孤儿数超过安全阈值且未给
-    prune_force 时拒绝清理并以退出码 2 结束。
-    """
+    "Export the database's current content back to catadata/ files. After export, run a consistency check: report orphan files (source no longer in the database) and stale CSVs (0 points in the database but rows in the file). With prune=True, move them to backups/dump_prune_<time>/ (reversible); when the orphan count exceeds the safety threshold and prune_force was not given, refuse to prune and exit with code 2."
     import csv as csv_mod
     import io
 
@@ -686,9 +658,9 @@ def from_dump(sess, prune=False, prune_force=False):
     empty_ids = set()
 
     for t in transients:
-        # ── 写入 info JSON ──
-        # v2.30 起：规范字段键恒在，空值显式写 null（外部校验/扩充无需猜字段存在性；
-        # 导入端按 null = 清空/不设处理，round-trip 语义不变）
+        # Write the info JSON
+        # Since v2.30: canonical field keys are always present, with empty values written explicitly as null (external validation/enrichment never guesses key existence;
+        # the import side treats null = clear/unset, round-trip semantics unchanged)
         info = {
             'transient_id': t.id,
             'alias': t.aliases or [],
@@ -711,8 +683,8 @@ def from_dump(sess, prune=False, prune_force=False):
             'pos_error_confidence': t.pos_error_confidence,
             'extra_data': t.extra_data or None,
         }
-        # 研究文章一并落盘（articles 字段始终写入，空列表表示该源无文章，
-        # 导入端按此字段做全量替换，保证全量重建不丢文章数据）
+        # Research articles are written to disk too (the articles field is always written; an empty list means the source has no articles,
+        # and the import side does a full replacement on this field, so a full rebuild never loses article data)
         arts = sess.query(Article).filter(
             Article.transient_id == t.id).order_by(Article.id).all()
         info['articles'] = [
@@ -722,7 +694,7 @@ def from_dump(sess, prune=False, prune_force=False):
             }.items() if v is not None}
             for a in arts
         ]
-        # 宿主星系落盘：键恒在，无宿主显式写 null（导入端 null = 删除该源宿主记录）
+        # Host galaxy written to disk: the key is always present, explicitly null without a host (the import side treats null = delete the source's host record)
         hg = sess.query(HostGalaxy).filter(HostGalaxy.transient_id == t.id).first()
         info['host_galaxy'] = None
         if hg:
@@ -739,10 +711,10 @@ def from_dump(sess, prune=False, prune_force=False):
                 info[k] = canon_nested(info[k])
         with open(os.path.join(INFO_DIR, f'{t.id}.json'), 'w') as f:
             json.dump(info, f, indent=2, ensure_ascii=False)
-            f.write('\n')   # 历史文件均带末尾换行，保持一致避免全量 diff 噪声
+            f.write('\n')   # Historical files all carry a trailing newline; keep it to avoid whole-file diff noise
         n_info += 1
 
-        # ── 写入 lc CSV ──
+        # Write the lc CSV
         lcs = sess.query(Lightcurve).filter(
             Lightcurve.transient_id == t.id
         ).order_by(Lightcurve.time, Lightcurve.id).all()
@@ -773,11 +745,11 @@ def from_dump(sess, prune=False, prune_force=False):
                     writer.writerow(row)
             n_lc += len(lcs)
         else:
-            # 该源 0 个光变点：这里不写 CSV（保持原语义），旧文件会留成"陈旧 CSV"
+            # 0 light-curve points for this source: no CSV is written here (the original semantics kept), and the old file remains a "stale CSV"
             empty_ids.add(t.id)
 
 
-    # ---- 一致性检查（总是报告；清理需显式 --prune）----
+    # Consistency check (always reported; cleanup requires explicit --prune)
     db_ids = {t.id for t in transients}
     info_files, lc_files = list_data_files()
     orphan_info, orphan_lc = find_orphan_files(db_ids, info_files, lc_files)
@@ -790,18 +762,17 @@ def from_dump(sess, prune=False, prune_force=False):
     print(f'{"=" * 50}')
 
     if not pending:
-        print('[OK] 一致性：文件与库一一对应（无孤儿、无陈旧 CSV）')
+        print('[OK] Consistency: files and database match one-to-one (no orphans, no stale CSVs)')
         return
 
-    print(f'[WARN] 孤儿文件 {n_orph} 个（info {len(orphan_info)} / lc {len(orphan_lc)}）、'
-          f'陈旧 CSV {len(stale_lc)} 个')
+    print(f"[WARN] {n_orph} orphan files (info {len(orphan_info)} / lc {len(orphan_lc)}), {len(stale_lc)} stale CSVs")
     for pth in pending[:10]:
         print('   -', os.path.relpath(pth, DATA_DIR))
     if len(pending) > 10:
-        print(f'   …另 {len(pending) - 10} 个')
-    print('   影响：下一次全量重建或 --sync 会把它们当"新源/旧点"灌回库。')
+        print(f"…and {len(pending) - 10} more")
+    print('Impact: the next full rebuild or --sync will pour them back into the database as "new sources/old points".')
     if not prune:
-        print('   清理：加 --prune（移到 backups/dump_prune_<时间>/，可逆）')
+        print('Cleanup: add --prune (moved to backups/dump_prune_<time>/, reversible)')
         return
 
     ok, why = prune_allowed(n_orph, len(db_ids), force=prune_force)
@@ -819,29 +790,27 @@ def from_dump(sess, prune=False, prune_force=False):
     for pth in orphan_lc + stale_lc:
         os.replace(pth, os.path.join(dest, 'lc', os.path.basename(pth)))
         moved += 1
-    print(f'[OK] 已移走 {moved} 个文件 -> {os.path.relpath(dest, DATA_DIR)}/'
-          f'（恢复：把 info/ lc/ 里的文件拷回原位）')
+    print(f"[OK] Moved {moved} files -> {os.path.relpath(dest, DATA_DIR)}/ (to restore: copy the files in info/ lc/ back to their original locations)")
 
 
-# ===================== 主入口 =====================
+# The main entry
 
 def main():
     parser = argparse.ArgumentParser(description='AJST Catalog ETL')
     parser.add_argument('--sync', action='store_true',
-                        help='增量同步：只更新文件有变动的源')
+                        help='Incremental sync: only update sources whose files changed.')
     parser.add_argument('--transient', nargs='+',
-                        help='只更新指定 transient ID（可多个）')
+                        help='Update only the specified transient IDs (multiple allowed).')
     parser.add_argument('--transients', nargs='+', dest='transient',
-                        help='(同 --transient)')
+                        help='(same as --transient)')
     parser.add_argument('--filters', action='store_true',
-                        help='强制刷新滤波器定义')
+                        help='Force-refresh the filter definitions.')
     parser.add_argument('--dump', action='store_true',
-                        help='将数据库当前内容导出回 catadata/ 文件（info JSON + lc CSV + filters.json）')
+                        help='Export the current database contents back to the catadata/ files (info JSON + lc CSV + filters.json).')
     parser.add_argument('--prune', action='store_true',
-                        help='配合 --dump：把孤儿文件与陈旧 CSV 移到 backups/dump_prune_<时间>/'
-                             '（默认只报告不清理；移到备份目录，可逆）')
+                        help='Use with --dump: move orphan files and stale CSVs to backups/dump_prune_<time>/ (report only by default, no cleanup; files are moved to the backup directory, reversible).')
     parser.add_argument('--prune-force', action='store_true',
-                        help='孤儿数超过安全阈值（max(50, 现有源数×0.2)）时仍执行 --prune')
+                        help='Run --prune even when the orphan count exceeds the safety threshold (max(50, number of existing sources × 0.2)).')
     args = parser.parse_args()
 
     engine = get_engine()
@@ -850,53 +819,52 @@ def main():
     print('[OK] PostgreSQL connection')
     Base.metadata.create_all(engine)
 
-    # ---- 判断要处理的 transient IDs ----
+    # Decide which transient IDs to process
     if args.transient:
         tids = args.transient
-        mode = '指定源'
+        mode = 'Specified sources'
     elif args.sync:
         all_tids = list_available_tids()
         denied = denied_ids()
         restored = sorted(set(all_tids) & denied)
         if restored:
-            more = '' if len(restored) <= 5 else f' 等 {len(restored)} 个'
-            print(f'[!!] 在 audit/denied.tsv 里却仍存在 info/lc 文件（误恢复？）：'
-                  f'{restored[:5]}{more}')
-            print('     它们不会入库。请核对该源应否删除文件，或从 denied.tsv 撤销记录（Issue #183 流程）。')
+            more = '' if len(restored) <= 5 else f"and {len(restored)} in total"
+            print(f"[!!] info/lc files still exist although the source is in audit/denied.tsv (accidental restore?): {restored[:5]}{more}")
+            print("They will not be ingested. Check whether the source's files should be deleted, or revoke the record in denied.tsv (Issue #183 process).")
         tids = [tid for tid in all_tids if tid not in denied and needs_update(tid)]
-        mode = '增量同步'
-        print(f'[INFO] 扫描 {len(all_tids)} 个可用源，需要更新: {len(tids)} 个')
+        mode = 'Incremental sync'
+        print(f"[INFO] Scanned {len(all_tids)} available sources; needing update: {len(tids)}")
     else:
-        tids = None  # 全量
-        mode = '全量重建'
+        tids = None  # Full
+        mode = 'Full rebuild'
 
     print(f'=== ETL: {mode} ===')
 
     sess = get_session()
     try:
-        # ---- dump 是纯导出：必须先处理并返回，绝不能先跑 import（否则会用
-        # 文件里的旧内容覆盖库中较新的数据，例如滤光片 extra_data） ----
+        # dump is a pure export: it must be handled and returned first, never running import first (otherwise the
+        # older file content would overwrite newer data in the database, e.g. filter extra_data)
         if args.dump:
             from_dump(sess, prune=args.prune, prune_force=args.prune_force)
             return
 
-        # ---- 滤波器（增量模式只检查 DB 中是否有，没有才从文件导入） ----
+        # Filters (in incremental mode, check whether the DB has them; import from the file only if absent)
         if args.filters or not args.sync:
             print('\n--- Filters ---')
             import_filters(sess, force=args.filters or not args.sync)
         else:
-            # 增量模式下检查 DB 中是否已有滤波器
+            # In incremental mode, check whether the DB already has the filter
             existing_count = sess.query(FilterDef).count()
             if existing_count == 0 and os.path.exists(FILTERS_FILE):
                 print('\n--- Filters (needed) ---')
                 import_filters(sess, force=True)
 
-        # ---- 标签（增量模式；全量模式必须在 TRUNCATE 之后重建，见下） ----
+        # Tags (incremental mode; full mode must rebuild after TRUNCATE, see below)
         if args.sync:
             ensure_default_tags(sess)
-            import_tags(sess)   # tags.json 中缺失的条目补入（不覆盖已有描述）
+            import_tags(sess)   # Fill in entries missing from tags.json (without overwriting existing descriptions)
 
-        # ---- 全量模式：清空重建 ----
+        # Full mode: wipe and rebuild
         if tids is None:
             print('\n--- Clearing old data ---')
             with engine.connect() as conn:
@@ -907,13 +875,13 @@ def main():
                 conn.commit()
             print('[OK] Cleared')
 
-            # 重新导入 filters（被 truncate 了）
+            # Re-import filters (they were truncated)
             with engine.connect() as conn:
                 conn.execute(text('SELECT 1'))
             import_filters(sess, force=True)
 
-            # 默认标签同样被 TRUNCATE 清掉，必须在清空之后重建；
-            # tags.json（tag 索引表的落盘）随后以文件为准灌入
+            # Default tags are also wiped by TRUNCATE and must be rebuilt after the wipe;
+            # tags.json (the tag index table's on-disk form) is then poured in with the file as authoritative
             ensure_default_tags(sess)
             import_tags(sess, force=True)
 
@@ -924,7 +892,7 @@ def main():
             sess.commit()
             print(f'  [OK] {len(tids)} transients')
 
-            # 数据中出现的主/副 tag 全部登记进索引表（tags.json 未覆盖的补空描述行）
+            # All primary/secondary tags appearing in the data are registered into the index table (tags.json-uncovered ones get empty-description rows)
             register_used_tags(sess)
 
             print(f'\n--- Importing lightcurves ---')
@@ -937,7 +905,7 @@ def main():
             sess.commit()
             print(f'  [OK] {total_lc} points ({total_err} errors)')
 
-            # spectra 表也被 TRUNCATE 清空，从文件重新建索引
+            # The spectra table is also wiped by TRUNCATE; rebuild the index from the files
             print(f'\n--- Rebuilding spectra index ---')
             import_spectra(sess)
             sess.commit()
@@ -946,10 +914,10 @@ def main():
             print(f'Full rebuild: {len(tids)} transients, {total_lc} LC points')
             print(f'{"=" * 50}')
 
-        # ---- 增量 / 指定源模式 ----
+        # Incremental / specified-source mode
         else:
             if not tids:
-                print('\n[OK] 所有源已是最新，无需更新')
+                print('[OK] All sources are up to date; no update needed')
                 return
 
             total_lc = 0

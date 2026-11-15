@@ -134,7 +134,12 @@ git 历史并 force push。
 7. 开工前先跑 `preflight.sh`：有 FAIL（退出码 1）不许开工。它拦的是写错库（PGOPTIONS 残留、
    DATABASE_URL 不对）、`.gitignore`/本机名单缺失致未发布源被提交、绑非 loopback、库被清空。
 8. **入口文件（`CLAUDE.md` 等）只允许是指针**：规则、命令、说明一律写进本文件（preflight 会检查）。
-9. **模板库 × K 改正（ChromaShift）**：引擎代码任何改动 ⇒ code 指纹变 ⇒ 全部 9 面 stale ⇒
+9. **中英文配套是入库硬要求**：底层、后端、脚本、日志与内部说明以英文为主，可保留必要中文注释；
+   前端源码保留中文源文案，新增或修改任何可见文本、动态提示、表单属性、图表/Canvas 文本时，
+   必须同步更新 `frontend/js/i18n/frontend.tsv` 的英文；英文后端消息还须按需要在 `server.tsv` 配中文回映射。
+   然后运行 `python3 scripts/build_frontend_i18n.py` 重新生成词典，不手改 `translations.js`。
+   新功能/优化必须实际验证中英文两种界面，不得只交付一种语言；科研数据正文不翻译。
+10. **模板库 × K 改正（ChromaShift）**：引擎代码任何改动 ⇒ code 指纹变 ⇒ 全部 9 面 stale ⇒
    必须逐模板重建（API-7 或库清单批量重建）才恢复可读。该功能**只读 DB 与 catadata**；
    写盘仅限 `catadata/tmplibrary/`（且只经 API-5/7/11/14；API-14 是管理员元数据编辑，
    直接改写 manifest，历史版本由 AJST-Data 的 git 历史承担）；模板库随 AJST-Data 分发，

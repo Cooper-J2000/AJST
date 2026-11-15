@@ -13,6 +13,8 @@ SED fitting, prompt-emission scaling relations, and everyday research tools
 (figure digitizer, GCN reader, synthetic spectrophotometry). The stack is a
 Flask + PostgreSQL backend and a build-free vanilla-JS frontend with all
 libraries bundled locally — clone, `pip install`, point at PostgreSQL, run.
+The interface supports Chinese and English; use the top navigation bar's
+palette button to switch language, color scheme, and light/dark mode.
 
 <p align="center">
   <img src="fig/homepage.png" alt="AJST home page" width="100%">

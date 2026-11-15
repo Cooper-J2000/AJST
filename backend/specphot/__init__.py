@@ -1,15 +1,4 @@
-"""specphot —— 「光谱 × 滤光片」工具（#/tools/specphot）的后端包。
-
-设计权威：`Workplace_Agent/AJST-enrich/spec_x_filter_fuction_design_review/02_精简版_核心规格.md`
-（条款 ID：F-*/V-*/C_* 等）。本包全链只读：不写库、上传件不落盘。
-
-本文件按 02 §6.1 落地：蓝图 specphot_bp + 版本戳 + 计算闸门（ST-1/ST-12）
-+ 依赖可用性探测（API-6 / ST-14）+ 结果缓存骨架（ST-3）+ 统一错误出口（A-3/A-5）。
-app.py 挂载 = 2 行（import + register_blueprint，url_prefix='/api/specphot'，A-2）。
-路由分布在各模块（meta.py: API-1/5/6/8；upload.py: API-7；photometry.py: API-2；
-continuum_api.py: API-3；lines_api.py: API-4，P3 切片 2），本文件末尾导入它们以触发
-装饰器注册。
-"""
+'specphot — the backend package of the "spectrum × filter" tool (#/tools/specphot). The design authority: `Workplace_Agent/AJST-enrich/spec_x_filter_fuction_design_review/02_精简版_核心规格.md` (clause IDs: F-*/V-*/C_* etc.). This package is read-only end to end: it never writes the database and never persists uploads to disk. This file lands 02 §6.1: the specphot_bp blueprint + the version stamp + the computation gate (ST-1/ST-12) + dependency-availability probing (API-6 / ST-14) + the result-cache skeleton (ST-3) + the unified error outlet (A-3/A-5). Mounting in app.py = 2 lines (import + register_blueprint, url_prefix=\'/api/specphot\', A-2). The routes live in the modules (meta.py: API-1/5/6/8; upload.py: API-7; photometry.py: API-2; continuum_api.py: API-3; lines_api.py: API-4, P3 slice 2), imported at the end of this file to trigger the decorator registration.'
 import threading
 from collections import OrderedDict
 
@@ -21,24 +10,24 @@ specphot_bp = Blueprint('specphot', __name__)
 
 SPEC_PHOT_VERSION = C_SPEC_PHOT_VERSION
 
-# ST-1 / ST-12：进程内计算闸门，非阻塞获取；上传件解析（API-7）与计算端点
-# （API-2/3/4，随期次落地）共用同一信号量，拿不到立即 E-12（429）
+# ST-1 / ST-12: an in-process computation gate, acquired non-blockingly; upload parsing (API-7) and the computation endpoints
+# (API-2/3/4, landing with the phases) share the same semaphore, with E-12 (429) immediately when unavailable
 _compute_gate = threading.BoundedSemaphore(1)
 
-# ST-14：依赖可用性在首次需要时探测一次（函数内延迟 import + 双检锁），
-# 结果供 API-6 的 deps{} 与 M-7 自检消费；禁止每个请求 try/except 试探
+# ST-14: dependency availability is probed once when first needed (a delayed in-function import + a double-checked lock),
+# with the result consumed by API-6's deps{} and M-7's self-check; per-request try/except probing is forbidden
 _deps = {}
 _deps_lock = threading.Lock()
 
-# ST-3 / A-4：结果缓存（LRU，上限 C_CACHE_MAX）。键含 spec_hash 与请求摘要，
-# 只缓存可低成本复算的结果；不含任何服务端会话状态（A-7）。
-# 计算端点随期次接入，本期只有 health 回显条目数。
+# ST-3 / A-4: the result cache (LRU, capped at C_CACHE_MAX). Keys contain spec_hash and the request digest,
+# caching only results that are cheap to recompute; no server session state is included (A-7).
+# The computation endpoints land with the phases; this phase has only health echoing the entry count.
 _result_cache = OrderedDict()
 _cache_lock = threading.Lock()
 
 
 def probe_deps():
-    """deps{astropy, dust_extinction, dustmaps} 可用性（探测一次后缓存）。"""
+    'deps{astropy, dust_extinction, dustmaps} availability (probed once, then cached).'
     if _deps:
         return dict(_deps)
     with _deps_lock:
@@ -47,13 +36,13 @@ def probe_deps():
                 try:
                     __import__(mod)
                     _deps[mod] = True
-                except Exception:  # noqa: BLE001 - 缺包即不可用，不分类
+                except Exception:  # noqa: BLE001 - a missing package means unavailable, not classified
                     _deps[mod] = False
     return dict(_deps)
 
 
 def gate_status():
-    """闸门余量（非阻塞试拿即放，不改变闸门状态）。"""
+    'Gate slack (a non-blocking try-acquire-then-release; does not change the gate state).'
     free = _compute_gate.acquire(blocking=False)
     if free:
         _compute_gate.release()
@@ -65,8 +54,8 @@ def cache_stats():
         return {'entries': len(_result_cache), 'max': C_CACHE_MAX}
 
 
-# ─── 统一错误出口（A-3：宿主无 501/504 handler，一律显式 jsonify；
-#     A-5：错误响应同样带 spec_phot_version 与 warnings[]） ─────────────
+# The unified error outlet (A-3: the host has no 501/504 handlers, so always jsonify explicitly;
+# A-5: error responses also carry spec_phot_version and warnings[])
 
 def _err(code, message, http=400, reason=None, **extra):
     body = {'error': message, 'code': code,
@@ -77,7 +66,7 @@ def _err(code, message, http=400, reason=None, **extra):
     return jsonify(body), http
 
 
-# reader/fluxcal 的 SpecLoadError → §5.3 的线上 code/HTTP/reason 映射
+# reader/fluxcal's SpecLoadError → §5.3's online code/HTTP/reason mapping
 _WIRE_CODE = {
     'E-01': 'spectrum_not_found',
     'E-02': 'wavelength_not_sorted',
@@ -90,20 +79,20 @@ _WIRE_CODE = {
     'E-13': 'feature_disabled',
     'E-14': 'bad_request_state',
 }
-_HTTP_CODE = {'E-01': 404, 'E-10': 409, 'E-11': 504, 'E-13': 501}   # 其余默认 400（E-07 按下表细分）
-_E07_413_REASONS = {'too_many_points', 'body_too_big'}   # §5.3 E-07：这两项 413，其余 400
+_HTTP_CODE = {'E-01': 404, 'E-10': 409, 'E-11': 504, 'E-13': 501}   # The rest default to 400 (E-07 subdivided per the table below)
+_E07_413_REASONS = {'too_many_points', 'body_too_big'}   # §5.3's E-07: these two are 413, the rest 400
 _REASON_MAP = {
-    # reader 内部 reason → §5.3/Q-* 的线上 reason（无映射者原样透传）
+    # reader's internal reasons → §5.3/Q-*'s online reasons (unmapped ones pass through as-is)
     'empty': 'upload_unparseable',
     'bad_row': 'upload_unparseable',
-    'ragged_columns': 'upload_unparseable',          # 附 first_bad_line（E-22 的保留字段）
+    'ragged_columns': 'upload_unparseable',          # With first_bad_line attached (E-22's reserved field)
     'wavelength_out_of_range': 'upload_unparseable',
     'bad_wavelength_unit': 'wavelength_unit_suspect',
     'unsupported_format': 'upload_format_unsupported',
-    # F-76 P2+（FITS/ECSV）：载体损坏类归 upload_unparseable；格式闸类归
+    # F-76 P2+ (FITS/ECSV): corrupted-carrier kinds go to upload_unparseable; format-gate kinds like
     # upload_format_unsupported；ambiguous_hdu/ambiguous_columns/missing_column/
-    # bad_hdu/no_lambda_axis/nonlinear_wcs 原样透传 —— 它们是「请指定扩展/列名」
-    # 的可操作出口（T-81②），并回显 details 里的候选清单。
+    # bad_hdu/no_lambda_axis/nonlinear_wcs pass through as-is — they are the actionable exits of
+    # please specify the extension/column names (T-81②), echoing the candidate list from details.
     'bad_base64': 'upload_unparseable',
     'missing_content_b64': 'upload_unparseable',
     'bad_fits': 'upload_unparseable',
@@ -114,7 +103,7 @@ _REASON_MAP = {
 
 
 def _load_error_response(e):
-    """SpecLoadError → 线上错误响应（§5.3 合并后的 code + reason 闭集）。"""
+    'SpecLoadError → online error response (the merged code + reason closed set of §5.3).'
     wire = _WIRE_CODE.get(e.code, 'bad_request_state')
     reason = _REASON_MAP.get(e.reason, e.reason)
     if e.code == 'E-07':
@@ -124,15 +113,15 @@ def _load_error_response(e):
     return _err(wire, str(e), http, reason=reason, **(e.details or {}))
 
 
-# 触发各模块的 @specphot_bp.route 注册（放末尾避免循环导入）
+# Trigger each module's @specphot_bp.route registration (placed at the end to avoid circular imports)
 from . import meta as _meta_routes        # noqa: E402,F401  API-1/5/6/8
 from . import photometry as _photometry_routes  # noqa: E402,F401  API-2
 from . import continuum_api as _continuum_routes  # noqa: E402,F401  API-3
-from . import lines_api as _lines_routes  # noqa: E402,F401  API-4（P3 切片 2）
+from . import lines_api as _lines_routes  # noqa: E402,F401 API-4 (P3 slice 2)
 from . import upload as _upload_routes    # noqa: E402,F401  API-7
 
-# A-3：宿主无 501/504 handler ⇒ 本模块 SpecLoadError（含 ST-5 超时的 E-11/504）
-# 统一在此显式 jsonify 兜底；各视图内已就地转换的不会走到这里。
+# A-3: the host has no 501/504 handlers ⇒ this module's SpecLoadError (including ST-5 timeouts' E-11/504)
+# is uniformly jsonify'd here as a backstop; views that already converted in place never reach this.
 from .reader import SpecLoadError as _SpecLoadError   # noqa: E402
 
 

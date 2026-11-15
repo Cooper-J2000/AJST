@@ -6,6 +6,9 @@
 <!-- 主题初始化：CSS 加载前设置 data-bs-theme / data-bg-palette，避免主题闪烁 -->
 <script>
 (function () {
+  var language = null;
+  try { language = localStorage.getItem('ajst-language'); } catch (e) {}
+  document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
   var t = null;
   try { t = localStorage.getItem('ajst-theme'); } catch (e) {}
   if (t !== 'light' && t !== 'dark') {

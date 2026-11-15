@@ -1,15 +1,4 @@
-"""
-滤波器定义
-GET    /api/filters                    — 列表
-POST   /api/filters                    — 新建（需登录；body 可带 curve 获取透过率曲线）
-PUT    /api/filters/<id>               — 更新（仅管理员）
-DELETE /api/filters/<id>               — 删除（仅管理员 + body 携带管理员密码二次校验）
-POST   /api/filters/<id>/curve         — 为已有滤光片补录/替换透过率曲线（仅管理员）
-GET    /api/filters/pcigale_builtin    — pcigale 自带滤光片名列表（需登录）
-POST   /api/filters/parse_curve        — 校验上传曲线文本（需登录，不落库）
-GET    /api/filters/svo_search?q=      — SVO FPS 模糊搜索（需登录）
-POST   /api/filters/svo_fetch          — 预览抓取 SVO 曲线（需登录，不落库不注册）
-"""
+"Filter definitions. GET /api/filters — list. POST /api/filters — create (login required; the body may carry curve to fetch a transmission curve). PUT /api/filters/<id> — update (admins only). DELETE /api/filters/<id> — delete (admins only + the body carries the admin password for a second check). POST /api/filters/<id>/curve — add/replace an existing filter's transmission curve (admins only). GET /api/filters/pcigale_builtin — the pcigale built-in filter name list (login required). POST /api/filters/parse_curve — validate the uploaded curve text (login required, nothing persisted). GET /api/filters/svo_search?q= — SVO FPS fuzzy search (login required). POST /api/filters/svo_fetch — preview-fetch an SVO curve (login required, nothing persisted or registered)."
 from flask import Blueprint, jsonify, request, session
 from app import get_session, require_auth, require_admin
 from models import FilterDef, User
@@ -53,7 +42,7 @@ def create_filter():
         extra = {}
         if 'extra_data' in body and isinstance(body['extra_data'], dict):
             extra = dict(body['extra_data'])
-        # 可选：随创建一并获取透过率曲线（curve.kind: pcigale_builtin / upload / svo）
+        # Optional: fetch the transmission curve along with creation (curve.kind: pcigale_builtin / upload / svo)
         warning = None
         if isinstance(body.get('curve'), dict):
             try:
@@ -97,14 +86,14 @@ def update_filter(fid):
             if field in body:
                 setattr(f, field, str(body[field]) if body[field] is not None else None)
         if 'extra_data' in body and isinstance(body['extra_data'], dict):
-            # 浅合并；必须构造新 dict，否则 JSONB 原地修改不被 SQLAlchemy 追踪、不会落库
+            # A shallow merge; a new dict must be constructed, otherwise in-place JSONB mutation is not tracked by SQLAlchemy and never persists
             merged = dict(f.extra_data or {})
             merged.update(body['extra_data'])
             f.extra_data = merged
-        # 波长变动 → 同时重算银河系消光系数 k = A_λ/E(B-V)（射电等域外波段为 0）
+        # A wavelength change → recompute the Galactic extinction coefficient k = A_λ/E(B-V) too (0 for out-of-domain bands such as radio)
         if f.wavelength != old_wl:
             f.gext_coeff = extinction.dust_coeff(f.wavelength)
-        # 波长/Vega2AB 变动 → 该波段所有已银消改正的数据点自动重算
+        # A wavelength/Vega2AB change → all of the band's already-corrected data points recompute automatically
         if f.wavelength != old_wl or f.vega2ab != old_v2a:
             extinction.recompute_band(sess, fid)
         sess.commit()
@@ -117,20 +106,17 @@ def update_filter(fid):
 @filters_bp.route('/<fid>', methods=['DELETE'])
 @require_admin
 def delete_filter(fid):
-    """删除（双保险：前端二次确认后还需在 body 里提交当前管理员的密码）。
-
-    密码错误返回 403（而非 401）：401 会让前端 api.js 判定为登出态。
-    """
+    "Deletion (double safeguard: after the frontend's second confirmation, the current admin's password must also be submitted in the body). A wrong password returns 403 (not 401): 401 would make the frontend api.js treat it as a logged-out state."
     body = request.get_json(silent=True) or {}
     password = body.get('password')
     if not password:
-        return {'error': 'Forbidden', 'message': '删除滤光片需要提供管理员密码'}, 403
+        return {'error': 'Forbidden', 'message': 'Deleting a filter requires the admin password.'}, 403
     sess = get_session()
     try:
-        # 用与登录相同的 User.check_password 校验当前登录管理员的密码
+        # Validate the currently logged-in admin's password with the same User.check_password as login
         user = sess.query(User).filter(User.username == session.get('username')).first()
         if not user or user.role != 'admin' or not user.check_password(password):
-            return {'error': 'Forbidden', 'message': '管理员密码错误，未执行删除'}, 403
+            return {'error': 'Forbidden', 'message': 'Admin password incorrect; deletion not performed.'}, 403
         f = sess.query(FilterDef).filter(FilterDef.id == fid).first()
         if not f:
             return {'error': 'Not found'}, 404
@@ -148,11 +134,7 @@ def delete_filter(fid):
 @filters_bp.route('/<fid>/curve', methods=['POST'])
 @require_admin
 def add_filter_curve(fid):
-    """为已有滤光片补录/替换透过率曲线（编辑态入口）。
-
-    body: {'curve': {'kind': 'pcigale_builtin'|'upload'|'svo', ...}}（同 POST /api/filters）。
-    复用 filtercurves.build_curve_extra：upload/svo 会注册进 pcigale 并写入 pcigale_name。
-    """
+    "Add/replace the transmission curve of an existing filter (edit-mode entry). body: {'curve': {'kind': 'pcigale_builtin'|'upload'|'svo', ...}} (same as POST /api/filters). Reuses filtercurves.build_curve_extra: upload/svo register into pcigale and write pcigale_name."
     sess = get_session()
     try:
         f = sess.query(FilterDef).filter(FilterDef.id == fid).first()
@@ -169,7 +151,7 @@ def add_filter_curve(fid):
         except Exception as e:
             sess.rollback()
             return {'error': 'curve fetch failed', 'message': str(e)}, 502
-        # 必须构造新 dict，否则 JSONB 原地修改不被 SQLAlchemy 追踪、不会落库
+        # A new dict must be constructed, otherwise in-place JSONB mutation is not tracked by SQLAlchemy and never persists
         merged = dict(f.extra_data or {})
         merged.update(curve_ed)
         f.extra_data = merged
@@ -182,12 +164,12 @@ def add_filter_curve(fid):
         sess.close()
 
 
-# ─── 透过率曲线获取（供新增/后续补充曲线使用，均不落库） ───
+# Transmission-curve fetching (for new filters/later curve additions, never persisted)
 
 @filters_bp.route('/pcigale_builtin', methods=['GET'])
 @require_auth
 def pcigale_builtin_list():
-    """pcigale 自带滤光片名列表（方式 1 的候选）。"""
+    'pcigale built-in filter name list (candidates for method 1).'
     try:
         return jsonify({'names': filtercurves.list_pcigale_builtin()})
     except Exception as e:
@@ -197,11 +179,11 @@ def pcigale_builtin_list():
 @filters_bp.route('/parse_curve', methods=['POST'])
 @require_auth
 def parse_curve():
-    """校验上传曲线文本（方式 2）。通过则返回归一化后的曲线，不落库。"""
+    'Validate the uploaded curve text (method 2). On success returns the normalized curve without saving to the database.'
     body = request.get_json(force=True) or {}
     text = body.get('text') or ''
     if not text.strip():
-        return {'error': 'empty curve', 'message': '曲线文本为空'}, 400
+        return {'error': 'empty curve', 'message': 'Curve text is empty.'}, 400
     try:
         wl, tr_raw = filtercurves.parse_curve_text(text)
         tr = filtercurves.normalize_tr(tr_raw)
@@ -214,7 +196,7 @@ def parse_curve():
 @filters_bp.route('/svo_search', methods=['GET'])
 @require_auth
 def svo_search():
-    """SVO FPS 模糊搜索（方式 3 第一步）。"""
+    'SVO FPS fuzzy search (method 3, step 1).'
     q = request.args.get('q', '')
     try:
         results = filtercurves.search_svo(q)
@@ -228,11 +210,11 @@ def svo_search():
 @filters_bp.route('/svo_fetch', methods=['POST'])
 @require_auth
 def svo_fetch():
-    """预览抓取 SVO 曲线（方式 3 第二步；不落库、不注册 pcigale）。"""
+    'Preview-fetch the SVO curve (method 3, step 2; nothing saved to the database, no pcigale registration).'
     body = request.get_json(force=True) or {}
     svo_id = (body.get('svo_id') or '').strip()
     if not svo_id:
-        return {'error': 'missing svo_id', 'message': 'svo_id 不能为空'}, 400
+        return {'error': 'missing svo_id', 'message': 'svo_id is required.'}, 400
     try:
         wl, tr_raw = filtercurves.fetch_svo_transmission(svo_id)
         tr = filtercurves.normalize_tr(tr_raw)

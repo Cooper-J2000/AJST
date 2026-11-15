@@ -1,11 +1,4 @@
-"""
-GCN 通告存档浏览与在线更新
-GET  /api/gcn/ids            — 全部 circular id（数值升序，带缓存）
-GET  /api/gcn/<cid>          — 单期 circular JSON 内容
-GET  /api/gcn/<cid>/related  — 库中与该期 GCN 相关的光变记录（reference 精确 + 暴名模糊）
-GET  /api/gcn/status         — 存档概况 + 更新任务状态
-POST /api/gcn/update         — 从 NASA GCN 下载最新整包并替换存档（需登录，后台线程）
-"""
+"GCN circular archive browsing and online update. GET /api/gcn/ids — all circular ids (numeric ascending, cached). GET /api/gcn/<cid> — a single circular's JSON content. GET /api/gcn/<cid>/related — light-curve records in the catalog related to that GCN (reference exact + burst-name fuzzy). GET /api/gcn/status — archive overview + update job status. POST /api/gcn/update — download the latest full package from NASA GCN and replace the archive (login required, background thread)"
 import json
 import os
 import re
@@ -26,7 +19,7 @@ gcn_bp = Blueprint('gcn', __name__)
 
 GCN_ARCHIVE_URL = 'https://gcn.nasa.gov/circulars/archive.json.tar.gz'
 
-# ─── id 列表缓存（目录 mtime + 条目数作失效签名） ───
+# The id-list cache (directory mtime + entry count as the invalidation signature)
 _ids_cache = {'ids': [], 'signature': None}
 
 
@@ -69,16 +62,16 @@ def get_circular(cid):
         with open(path, encoding='utf-8', errors='replace') as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
-        return {'error': f'读取失败: {e}'}, 500
+        return {'error': f"Failed to read: {e}"}, 500
     return jsonify(data)
 
 
-# ─── 关联光变记录 ───
-# 暴名 token 提取（正则与前端 gcn_tool.js / tools/gcn_index.py 保持一致）
+# Related light-curve records
+# Burst-name token extraction (the regex kept in sync with the frontend's gcn_tool.js / tools/gcn_index.py)
 _GRB_RE = re.compile(r'\bGRB\s?(\d{6})([A-Z])?\b', re.I)
 _EP_RE = re.compile(r'\bEP\s?(2\d{5}[a-z])\b', re.I)
 
-# 高能波段（X 射线/伽马，如 10keV、0.3-10keV）：通常不在 GCN 中报道，关联面板不显示
+# High-energy bands (X-ray/gamma, e.g. 10keV, 0.3-10keV): usually not reported in GCNs; not shown in the related panel
 _HE_BAND_SQL = r'\d+(\.\d+)?\s*(kev|mev|gev)\M|^(kev|mev|gev)$'
 
 
@@ -94,11 +87,7 @@ def _extract_name_tokens(data):
 
 @gcn_bp.route('/<int:cid>/related')
 def related_lightcurves(cid):
-    """库中与该期 GCN 相关的光变记录，供阅读工具对照核对。
-    exact: reference 明确写有 GCN<cid>（行级 extra_data 列已随 v2.40 退役，
-           不再参与匹配）
-    fuzzy: 正文中出现的暴名能匹配到库中的源（id 或别名），取其全部光变记录
-    """
+    'Light-curve records in the catalog related to that GCN, for cross-checking in the reader tool. exact: reference explicitly contains GCN<cid> (the row-level extra_data column was retired in v2.40 and no longer participates in matching). fuzzy: burst names appearing in the body match sources in the catalog (id or aliases); all their light-curve records are returned.'
     path = os.path.join(GCN_ARCHIVE_DIR, f'{cid}.json')
     if not os.path.isfile(path):
         return {'error': 'Not found'}, 404
@@ -106,12 +95,12 @@ def related_lightcurves(cid):
         with open(path, encoding='utf-8', errors='replace') as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
-        return {'error': f'读取失败: {e}'}, 500
+        return {'error': f"Failed to read: {e}"}, 500
 
     sess = get_session()
     try:
-        # 1) reference 精确命中：'GCN44171' / 'GCN 44171' / '...(GCN11024)' 等写法，
-        #    期号前后不得再跟数字，避免 GCN11024 误中 1102
+        # 1) reference exact hits: notations like 'GCN44171' / 'GCN 44171' / '...(GCN11024)',
+        # with no further digits allowed around the circular number, avoiding GCN11024 falsely matching 1102
         pattern = rf'gcn\s*#?\s*{cid}(?![0-9])'
         exact = (sess.query(Lightcurve)
                  .filter(Lightcurve.reference.op('~*')(pattern))
@@ -120,7 +109,7 @@ def related_lightcurves(cid):
                  .all())
         exact_ids = {lc.id for lc in exact}
 
-        # 2) 暴名模糊匹配：token → 源（id 前缀 / 别名子串，含 "GRB 250610B" 空格变体）
+        # 2) burst-name fuzzy matching: token → source (id prefix / alias substring, including the "GRB 250610B" spaced variant)
         tokens = _extract_name_tokens(data)
         conds = []
         for tok in tokens[:20]:
@@ -164,7 +153,7 @@ def related_lightcurves(cid):
         sess.close()
 
 
-# ─── 在线更新（后台线程 + 状态轮询） ───
+# Online update (a background thread + status polling)
 _update_status = {
     'state': 'idle',      # idle / downloading / extracting / done / error
     'message': '',
@@ -172,8 +161,8 @@ _update_status = {
     'finished_at': None,
 }
 _update_lock = threading.Lock()
-_update_thread = None   # 当前更新线程句柄（仅在锁内读写）
-_update_gen = 0         # 任务代数：旧线程收尾时核对，代数不符则不写状态/不动目录
+_update_thread = None   # The current update thread handle (read/written only under the lock)
+_update_gen = 0         # The job generation: the old thread verifies on teardown, and with a mismatched generation writes no status/touches no directory
 
 
 def _utcnow_iso():
@@ -200,20 +189,20 @@ def _run_update(gen):
     extract_tmp = os.path.join(base, '_gcn_extract_tmp')
     backup_dir = os.path.join(base, 'archive.backup')
     try:
-        # 1. 下载（每次 socket 操作 60s 超时，防止连接挂起导致状态永久卡 downloading）
-        _set('downloading', f'正在下载 {GCN_ARCHIVE_URL} ...')
+        # 1. Download (a 60s timeout per socket operation, preventing a hung connection from leaving the status stuck at downloading forever)
+        _set('downloading', f"Downloading {GCN_ARCHIVE_URL} ...")
         req = urllib.request.Request(GCN_ARCHIVE_URL,
                                      headers={'User-Agent': 'ajst-catalog/1.0'})
         with urllib.request.urlopen(req, timeout=60) as r, open(tar_path, 'wb') as f:
             shutil.copyfileobj(r, f)
 
-        # 2. 解压到临时目录（整包内含 archive.json/ 顶层目录）
-        _set('extracting', '下载完成，正在解压...')
+        # 2. Extract to a temporary directory (the package contains the archive.json/ top-level directory)
+        _set('extracting', 'Download complete; unpacking...')
         if os.path.exists(extract_tmp):
             shutil.rmtree(extract_tmp)
         os.makedirs(extract_tmp)
         with tarfile.open(tar_path, 'r:gz') as tar:
-            # filter='data' 拒绝绝对路径/目录穿越成员（3.12+；旧补丁版本无此参数则回退）
+            # filter='data' rejects absolute paths/path-traversal members (3.12+; fall back on older patch versions without the parameter)
             try:
                 tar.extractall(path=extract_tmp, filter='data')
             except TypeError:
@@ -221,9 +210,9 @@ def _run_update(gen):
         new_archive = os.path.join(extract_tmp, 'archive.json')
         if not os.path.isdir(new_archive) or not any(
                 fn.endswith('.json') for fn in os.listdir(new_archive)):
-            raise RuntimeError('解压结果无效：未找到 archive.json/ 或其中无 JSON 文件')
+            raise RuntimeError('Invalid unpacked result: archive.json/ not found, or it contains no JSON files')
 
-        # 3. 替换（旧目录先改名备份，失败可回滚）
+        # 3. Replace (the old directory is renamed as a backup first, rollback possible on failure)
         if os.path.exists(backup_dir):
             shutil.rmtree(backup_dir)
         if os.path.isdir(GCN_ARCHIVE_DIR):
@@ -235,24 +224,24 @@ def _run_update(gen):
                 os.rename(backup_dir, GCN_ARCHIVE_DIR)
             raise
 
-        # 4. 清理（代数不符说明已有新任务接管共享目录，旧线程不再动目录/状态）
+        # 4. Cleanup (a generation mismatch means a newer job has taken over the shared directory; the old thread no longer touches the directory/status)
         if _is_current(gen):
             shutil.rmtree(extract_tmp, ignore_errors=True)
             shutil.rmtree(backup_dir, ignore_errors=True)
             if os.path.exists(tar_path):
                 os.unlink(tar_path)
             _invalidate_cache()
-            _set_update('done', f'存档已更新，共 {len(_scan_ids())} 期')
+            _set_update('done', f"Archive updated; {len(_scan_ids())} issues in total")
     except Exception as e:
         if _is_current(gen):
-            # 回滚：新目录不存在且备份还在时恢复备份
+            # Rollback: restore the backup when the new directory does not exist and the backup is still there
             if not os.path.isdir(GCN_ARCHIVE_DIR) and os.path.isdir(backup_dir):
                 os.rename(backup_dir, GCN_ARCHIVE_DIR)
             shutil.rmtree(extract_tmp, ignore_errors=True)
             if os.path.exists(tar_path):
                 os.unlink(tar_path)
             _invalidate_cache()
-            _set_update('error', f'更新失败: {e}')
+            _set_update('error', f"Failed to update: {e}")
 
 
 @gcn_bp.route('/status')
@@ -277,9 +266,9 @@ def update_archive():
     global _update_thread, _update_gen
     with _update_lock:
         if _update_status['state'] in ('downloading', 'extracting'):
-            # 自愈：仅当旧线程确实已死（异常退出未来得及写状态）且超过 30 分钟时
-            # 才重置状态重试；线程仍存活则视为正常慢速任务，直接 409，
-            # 避免新旧线程并发写同一 tar_path/extract_tmp 并互相覆盖状态
+            # Self-healing: reset the status and retry only when the old thread is genuinely dead (it exited exceptionally before writing the status) and more than 30 minutes have passed;
+            # if the thread is still alive, treat it as a normally slow job and return 409 directly,
+            # avoiding old/new threads concurrently writing the same tar_path/extract_tmp and overwriting each other's status
             alive = _update_thread is not None and _update_thread.is_alive()
             stale = False
             if not alive:
@@ -289,11 +278,11 @@ def update_archive():
                 except (TypeError, ValueError):
                     stale = True
             if not stale:
-                return {'error': '已有更新任务正在进行',
+                return {'error': 'An update job is already running.',
                         'state': _update_status['state']}, 409
-            _set_update('error', '上一次更新超时/挂起，已重置状态')
+            _set_update('error', 'The previous update timed out or hung; the state has been reset')
         _update_gen += 1
-        _update_status.update(state='downloading', message='启动下载...',
+        _update_status.update(state='downloading', message='Starting download...',
                               started_at=_utcnow_iso(), finished_at=None)
         _update_thread = threading.Thread(target=_run_update,
                                           args=(_update_gen,), daemon=True)

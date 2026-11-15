@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # ============================================================================
-#  AJST 验收测试入口
+# The AJST acceptance test entry
 #
-#  用法：
-#      scripts/acceptance/run_all.sh              # 跑全部（当前为 L1）
-#      scripts/acceptance/run_all.sh -k zeropoint # 透传 pytest 参数
+# Usage:
+# scripts/acceptance/run_all.sh # run everything (currently L1)
+# scripts/acceptance/run_all.sh -k zeropoint # pass through pytest arguments
 #      scripts/acceptance/run_all.sh -v
 #
-#  解释器解析：AJST_PYTHON 环境变量 → systemd 用户单元 drop-in（*.service.d/override.conf）
-#  → 回退 python3 —— 必须直接用 <env>/bin/python，不要依赖 conda run
-#  （conda 26.3.2 插件故障会静默回退到 base python，缺依赖）。
+# Interpreter resolution: the AJST_PYTHON environment variable → the systemd user unit's drop-in (*.service.d/override.conf)
+# → fall back to python3 — always use <env>/bin/python directly, never rely on conda run
+# (conda 26.3.2's plugin failure silently falls back to base python, missing dependencies).
 #
-#  退出码：0 = 全过；1 = 有失败；2 = 环境问题（找不到解释器/pytest）
+# Exit codes: 0 = all pass; 1 = failures exist; 2 = environment problems (interpreter/pytest not found)
 # ============================================================================
 set -uo pipefail
 
@@ -28,18 +28,18 @@ fi
 PY="${PY:-python3}"
 
 if [[ ! -x "$PY" ]]; then
-  echo "找不到可执行的解释器: $PY" >&2
-  echo "设 AJST_PYTHON=<conda env>/bin/python 后重试" >&2
+  echo "No usable interpreter found: $PY" >&2
+  echo "Set AJST_PYTHON=<conda env>/bin/python and retry" >&2
   exit 2
 fi
 if ! "$PY" -c 'import pytest' >/dev/null 2>&1; then
-  echo "解释器 $PY 里没有 pytest：$PY -m pip install pytest" >&2
+  echo "pytest is not installed in interpreter $PY: $PY -m pip install pytest" >&2
   exit 2
 fi
 
-echo "AJST 验收测试  $(date '+%Y-%m-%d %H:%M:%S')"
-echo "  仓库   $REPO"
-echo "  解释器 $PY"
+echo "AJST acceptance tests $(date '+%Y-%m-%d %H:%M:%S')"
+echo "Repository $REPO"
+echo "Interpreter $PY"
 echo
 
 cd "$REPO"
@@ -48,8 +48,8 @@ rc=$?
 
 echo
 if [[ $rc -eq 0 ]]; then
-  echo "全部通过。"
+  echo "All passed."
 else
-  echo "有失败（退出码 $rc）—— 先别提交，看清失败原因再决定是改代码还是改测试。"
+  echo "There are failures (exit code $rc) — do not commit yet; read the failure reasons first, then decide whether to change code or tests."
 fi
 exit $rc

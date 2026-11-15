@@ -1,8 +1,4 @@
-"""宿主星系数据接口
-GET    /api/hosts/<transient_id>   — 查询宿主（公开；无记录 404）
-PUT    /api/hosts/<transient_id>   — upsert 宿主数据（需登录；transient 必须存在）
-DELETE /api/hosts/<transient_id>   — 删除宿主记录（仅管理员）
-"""
+'Host-galaxy data endpoints. GET /api/hosts/<transient_id> — query the host (public; 404 without a record). PUT /api/hosts/<transient_id> — upsert host data (login required; the transient must exist). DELETE /api/hosts/<transient_id> — delete the host record (admins only)'
 import math
 
 from flask import Blueprint, jsonify, request, abort
@@ -14,7 +10,7 @@ import extinction
 
 hosts_bp = Blueprint('hosts', __name__)
 
-# PUT 可写字段（photometry 整体替换；derived 浅合并；其余直接赋值；ra/dec 单独走坐标解析）
+# PUT-writable fields (photometry replaced wholesale; derived shallow-merged; the rest assigned directly; ra/dec go through coordinate parsing separately)
 _SCALAR_FIELDS = ('redshift', 'redshift_err', 'comment')
 _REDSHIFT_TYPES = ('spec', 'phot', None)
 
@@ -38,43 +34,42 @@ def upsert_host(transient_id):
     body = request.get_json(force=True, silent=True) or {}
 
     if 'redshift_type' in body and body['redshift_type'] not in _REDSHIFT_TYPES:
-        abort(400, description="redshift_type 必须为 'spec' / 'phot' / null")
+        abort(400, description="redshift_type must be 'spec' / 'phot' / null")
     if 'photometry' in body and not isinstance(body['photometry'], list):
-        abort(400, description='photometry 必须是数组 [{band, mag, mag_err, mag_sys, source, upperlimit, gext_corr}]')
+        abort(400, description='photometry must be an array [{band, mag, mag_err, mag_sys, source, upperlimit, gext_corr}]')
     if isinstance(body.get('photometry'), list):
         for i, p in enumerate(body['photometry']):
             if not isinstance(p, dict) or not p.get('band') or p.get('mag') is None:
-                abort(400, description='photometry 每项必须含 band 与 mag')
-            # gext_corr（该行是否已做银河系消光改正）不可为空，必须显式 true/false；
-            # 库中缺失该键的存量行在下游一律按 false（未改正）对待
+                abort(400, description='each photometry item must contain band and mag')
+            # gext_corr (whether this row already had Galactic extinction correction) cannot be empty and must be an explicit true/false;
+            # legacy rows missing this key in the database are treated as false (uncorrected) downstream
             if not isinstance(p.get('gext_corr'), bool):
                 abort(400, description=(
-                    f"photometry 第 {i + 1} 行（band={p.get('band')}）缺少 gext_corr："
-                    '必须显式标记该行是否已做银河系消光改正（true/false）'))
-            # upperlimit 缺省 false；mag_err 允许为空（后续处理按 0.2 mag，不落库）
+                    f"photometry row {i + 1} (band={p.get('band')}) is missing gext_corr: whether this row has already been corrected for Galactic extinction must be marked explicitly (true/false)"))
+            # upperlimit defaults to false; mag_err may be empty (downstream handling as 0.2 mag, not persisted)
             p['upperlimit'] = bool(p.get('upperlimit'))
             if p.get('mag_err') is not None:
                 try:
                     p['mag_err'] = float(p['mag_err'])
                 except (TypeError, ValueError):
-                    abort(400, description=f"波段 {p.get('band')}: mag_err 非法")
+                    abort(400, description=f"Band {p.get('band')}: invalid mag_err")
     if 'derived' in body and not isinstance(body['derived'], dict):
-        abort(400, description='derived 必须是对象')
-    # redshift/redshift_err 数值校验（字符串等非法值会在 DB 层变 500）
+        abort(400, description='derived must be an object')
+    # redshift/redshift_err numeric validation (invalid values like strings would become a 500 at the DB layer)
     for field in ('redshift', 'redshift_err'):
         if field in body and body[field] is not None:
             try:
                 v = float(body[field])
             except (TypeError, ValueError):
-                abort(400, description=f'{field} 必须是数值或 null')
+                abort(400, description=f"{field} must be a number or null")
             if not math.isfinite(v):
-                abort(400, description=f'{field} 必须是有限数值')
+                abort(400, description=f"{field} must be a finite number")
             body[field] = v
 
     sess = get_session()
     try:
         if sess.get(Transient, transient_id) is None:
-            abort(404, description=f'暂现源不存在: {transient_id}')
+            abort(404, description=f"Transient does not exist: {transient_id}")
         host = (sess.query(HostGalaxy)
                 .filter_by(transient_id=transient_id).first())
         created = host is None
@@ -85,7 +80,7 @@ def upsert_host(transient_id):
         for field in _SCALAR_FIELDS:
             if field in body:
                 setattr(host, field, body[field])
-        # 坐标支持十进制度或时分秒字符串，入库统一转度
+        # Coordinates accept decimal degrees or HMS strings, uniformly converted to degrees for storage
         try:
             if 'ra' in body:
                 host.ra = parse_ra(body['ra'])
@@ -94,15 +89,15 @@ def upsert_host(transient_id):
         except ValueError as e:
             abort(400, description=str(e))
         if 'ra' in body or 'dec' in body:
-            extinction.refresh_ebv(host)   # 坐标建立/变更 → 刷新 E(B-V) 缓存
+            extinction.refresh_ebv(host)   # Coordinates created/changed → refresh the E(B-V) cache
         if 'redshift' in body:
-            refresh_distmod(host)          # 红移建立/变更 → 刷新距离模数缓存
+            refresh_distmod(host)          # Redshift created/changed → refresh the distance-modulus cache
         if 'redshift_type' in body:
             host.redshift_type = body['redshift_type']
         if 'photometry' in body:
-            host.photometry = body['photometry']          # 整体替换
+            host.photometry = body['photometry']          # Wholesale replacement
         if 'derived' in body:
-            merged = dict(host.derived or {})             # 浅合并
+            merged = dict(host.derived or {})             # Shallow merge
             merged.update(body['derived'])
             host.derived = merged
         host.source = current_username()
@@ -124,6 +119,6 @@ def delete_host(transient_id):
             return jsonify({'error': 'no host data'}), 404
         sess.delete(host)
         sess.commit()
-        return jsonify({'status': 'ok', 'message': '已删除'})
+        return jsonify({'status': 'ok', 'message': 'Deleted.'})
     finally:
         sess.close()

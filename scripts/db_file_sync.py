@@ -1,37 +1,5 @@
 #!/usr/bin/env python3
-"""库 ↔ 文件 双向同步：报告差异、执行同步；删源必须先登记 audit/denied.tsv。
-
-为什么需要它：`backend/etl.py` 只有「文件 → 库」这一个方向，触发条件是**文件存在**。
-于是有两种情况它既看不见也修不了：
-
-  1. 仓库里被删掉的源（审核否证 → git rm）——库里如果还留着，网页端照旧可见；
-  2. 合并进仓库但从未进库的审核数据——2026-10-30 实测：143 个源库里仍停在 bot
-     最初导入的 1 行，而文件里已经有 56–116 行（含 #527 合并的 GRB240229A 30 行）。
-
-用法
-  python3 scripts/db_file_sync.py                    # 只读报告（默认）
-  python3 scripts/db_file_sync.py --id GRB240229A    # 只看指定源
-  python3 scripts/db_file_sync.py --apply            # 执行同步
-  python3 scripts/db_file_sync.py --apply --force    # 放宽删除阈值
-
-三类差异
-  DB_ONLY    库里有、文件里没有 → 应删库。**必须已在 audit/denied.tsv 登记**，
-             否则只报告不删：删源是维护者裁定，denied.tsv 那行就是裁定凭据。
-  FILE_ONLY  文件里有、库里没有 → 应建库。若该源在 denied.tsv 里（文件被误恢复，
-             见 Issue #183）→ 跳过并报警，绝不重建。
-  DRIFT      两边都有但内容不同（info 关键字段 / lc 行内容）→ 从文件重建该源。
-
-安全闸
-  * 删除动作一律要求 denied.tsv 有条目；
-  * 删除数 > 20 个或 > 库内源数 1% 时拒绝执行，需显式 --force；
-  * --apply 先把将要删除/改写的源的库内内容导出到 backups/sync_<时间>/（可回滚）；
-  * 建源前再查一次 denied（防止同步过程中名单被改动）。
-
-退出码
-  0 = 一致，或同步成功
-  1 = 存在差异（report 模式）
-  2 = 环境问题 / 安全闸拦截
-"""
+'Two-way database ↔ file sync: report differences, execute the sync; source deletion must first be registered in audit/denied.tsv. Why it exists: `backend/etl.py` has only the "files → database" direction, triggered on **file existence**. So there are two situations it can neither see nor fix: 1. Sources deleted from the repository (review-refuted → git rm) — if the database still holds them, the web keeps showing them; 2. Review data merged into the repository but never ingested — measured 2026-10-30: 143 sources still sat at the bot\'s original 1-row import while the files already held 56–116 rows (including the 30 rows of GRB240229A merged in #527). Usage: python3 scripts/db_file_sync.py # a read-only report (default); python3 scripts/db_file_sync.py --id GRB240229A # only the specified source; python3 scripts/db_file_sync.py --apply # execute the sync; python3 scripts/db_file_sync.py --apply --force # relax the deletion threshold. Three difference kinds: DB_ONLY — in the database but not in the files → should be deleted from the database. **Must already be registered in audit/denied.tsv**, otherwise report only without deleting: source deletion is a maintainer ruling, and the denied.tsv row is that ruling\'s credential. FILE_ONLY — in the files but not in the database → should be built into the database. If that source is in denied.tsv (the files were accidentally restored, see Issue #183) → skip and alert, never rebuild. DRIFT — in both but with different content (info key fields / lc row content) → rebuild that source from the files. Safety gates: * every deletion requires a denied.tsv entry; * more than 20 deletions or >1% of in-catalog sources refuses execution unless --force is given explicitly; * --apply first exports the to-be-deleted/rewritten sources\' database content to backups/sync_<time>/ (rollback possible); * denied is re-checked before building a source (guarding against the list changing mid-sync). Exit codes: 0 = consistent, or the sync succeeded; 1 = differences exist (report mode); 2 = environment problems / a safety-gate interception'
 import argparse
 import csv
 import json
@@ -44,7 +12,7 @@ PROJECT_ROOT = os.path.dirname(HERE)
 BACKEND = os.path.join(PROJECT_ROOT, 'backend')
 sys.path.insert(0, BACKEND)
 
-try:                                    # 后端模块：库连接 + 模型 + ETL 函数
+try:                                    # Backend modules: the database connection + models + ETL functions
     import etl                                            # noqa: E402
     from app import get_session                            # noqa: E402
     from models import Lightcurve, Transient               # noqa: E402
@@ -52,11 +20,11 @@ try:                                    # 后端模块：库连接 + 模型 + ET
 except Exception as _e:                                    # noqa: BLE001
     _IMPORT_ERR = _e
 
-# 比对用的 lc 列（值 + 上下文，不含派生消光列与 comment 长文本）
+# The lc columns used for comparison (values + context, excluding derived extinction columns and the long comment text)
 LC_KEYS = ('time', 'time_err', 'mjd', 'band', 'flux_density',
            'flux_density_err', 'flux_density_unit', 'upperlimit', 'telescope',
            'instrument', 'reference', 'discard')
-# 比对用的 info 字段（文件键 → 模型属性）
+# The info fields used for comparison (file keys → model attributes)
 INFO_KEYS = (('ra', 'ra'), ('dec', 'dec'), ('T0', 't0'), ('T0_ref', 't0_ref'),
              ('Trigger_Instrument', 'trigger_instrument'),
              ('pos_error', 'pos_error'), ('pos_error_confidence', 'pos_error_confidence'),
@@ -65,7 +33,7 @@ INFO_KEYS = (('ra', 'ra'), ('dec', 'dec'), ('T0', 't0'), ('T0_ref', 't0_ref'),
 
 
 def norm_num(v):
-    """数值列归一化：文件是字符串、库是 float，统一成 6 位小数（≈0.09 ms/0.09 s 视量纲）。"""
+    'Numeric column normalization: the file has strings, the catalog floats; normalized uniformly to 6 decimals (≈0.09 ms/0.09 s depending on dimension).'
     if v is None or isinstance(v, bool):
         return ''
     if isinstance(v, (int, float)):
@@ -80,7 +48,7 @@ def norm_num(v):
 
 
 def norm_flag(v):
-    """y/n 布尔列（upperlimit / discard）。空值等价于 n——库里存 False、文件里留空都是「未设」。"""
+    'The y/n boolean columns (upperlimit / discard). Empty is equivalent to n — False in the catalog and blank in the file both mean "unset".'
     if v is None or isinstance(v, bool):
         return 'y' if v is True else 'n'
     s = str(v).strip().lower()
@@ -99,7 +67,7 @@ def norm_text(v):
 
 
 def norm_t0_iso(v):
-    """info 里的 T0 是 ISO 字符串，库里是 naive datetime（UTC），统一到同一形态。"""
+    'T0 in info is an ISO string, in the catalog a naive datetime (UTC); unified to one form.'
     if not v:
         return ''
     s = str(v).strip().replace('Z', '')
@@ -115,22 +83,22 @@ def norm_list(v):
     return '|'.join(sorted(str(x).strip() for x in v))
 
 
-LC_NUM = {'mjd', 'flux_density', 'flux_density_err'}     # 高精度数值列
-LC_FLAG = {'upperlimit', 'discard'}                       # y/n 布尔列
-LC_TIME = {'time', 'time_err'}                            # 按物理时长（秒）带容差比
-# ETL 入库时把 time 统一折算成秒（time_unit='s'），文件里保留原文单位（常见 d）。
-# 比对必须按物理时长，否则「-1.297 d」与「-112061 s」会被当成漂移。
+LC_NUM = {'mjd', 'flux_density', 'flux_density_err'}     # High-precision numeric columns
+LC_FLAG = {'upperlimit', 'discard'}                       # y/n boolean columns
+LC_TIME = {'time', 'time_err'}                            # Compared by physical duration (seconds) with a tolerance
+# ETL converts time uniformly into seconds at ingestion (time_unit='s'), while files keep the original units (commonly d).
+# Comparison must be by physical duration, otherwise "-1.297 d" and "-112061 s" would be read as drift.
 UNIT_SEC = {'s': 1.0, 'sec': 1.0, 'secs': 1.0, 'second': 1.0, 'seconds': 1.0,
             'min': 60.0, 'mins': 60.0, 'minute': 60.0, 'minutes': 60.0, 'm': 60.0,
             'h': 3600.0, 'hr': 3600.0, 'hrs': 3600.0, 'hour': 3600.0, 'hours': 3600.0,
             'd': 86400.0, 'day': 86400.0, 'days': 86400.0}
-# 原文用「日」给时刻时会四舍五入到 6–7 位小数，换成秒后残留 1–50 ms 噪声（实测最大 43 ms）；
-# 容差取 0.15 s，既压掉噪声，又能检出 ≥1 s 的真实重锚。
+# When the original gives epochs in "days" it rounds to 6–7 decimals, leaving 1–50 ms of noise after conversion to seconds (43 ms measured max);
+# the tolerance of 0.15 s both suppresses the noise and still detects real re-anchors of ≥1 s.
 TIME_TOL = 0.15
 
 
 def _to_sec(v, unit):
-    """时间列 → 秒（float）；空值返回 None。"""
+    'The time column → seconds (float); returns None when empty.'
     txt = norm_text(v)
     if not txt:
         return None
@@ -142,11 +110,7 @@ def _to_sec(v, unit):
 
 
 def _row(row):
-    """CSV 行 / 模型对象 → (身份键, time 秒, time_err 秒)。
-
-    身份键 = 除 time/time_err 外全部比对列的归一化值，用来在两边做排序对齐；
-    时间单独用数值容差比，避免 d↔s 折算噪声被误判成漂移。
-    """
+    'CSV row / model object → (identity key, time seconds, time_err seconds). The identity key = the normalized values of all comparison columns except time/time_err, used to sort-align the two sides; time alone is compared with a numeric tolerance, so that d↔s conversion noise is not misread as drift.'
     unit = row.get('time_unit')
     rest = []
     for k in LC_KEYS:
@@ -181,18 +145,18 @@ def _sort_key(r):
 
 
 def lc_diff(file_rows, db_rows, tol=TIME_TOL):
-    """→ None 表示一致；否则返回一句差异描述。"""
+    '→ None means consistent; otherwise one sentence describing the difference.'
     if len(file_rows) != len(db_rows):
-        return f'行数 文件 {len(file_rows)} / 库 {len(db_rows)}'
+        return f"Row count: file {len(file_rows)} / library {len(db_rows)}"
     for i, (x, y) in enumerate(zip(sorted(file_rows, key=_sort_key),
                                    sorted(db_rows, key=_sort_key)), 1):
         if x[0] != y[0]:
-            return f'第 {i} 行非时间列不同'
+            return f"Row {i}: a non-time column differs"
         for name, u, v in (('time', x[1], y[1]), ('time_err', x[2], y[2])):
             if (u is None) != (v is None):
-                return f'第 {i} 行 {name} 一侧为空'
+                return f"Row {i}: {name} is empty on one side"
             if u is not None and abs(u - v) > tol:
-                return f'第 {i} 行 {name} 差 {abs(u - v):.2f} s'
+                return f"Row {i}: {name} differs by {abs(u - v):.2f} s"
     return None
 
 
@@ -229,26 +193,26 @@ def info_fp_db(t):
 
 
 def info_field_diffs(a, b):
-    """返回差异字段名列表（a=文件，b=库）。"""
+    'Returns the list of differing field names (a=file, b=catalog).'
     return [k for k in a if a[k] != b.get(k)]
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--apply', action='store_true', help='执行同步（默认只报告）')
-    ap.add_argument('--force', action='store_true', help='放宽删除数阈值')
-    ap.add_argument('--id', nargs='+', metavar='TID', help='只处理指定源')
-    ap.add_argument('--max-delete', type=int, default=20, help='单次允许删除的源数上限（默认 20）')
-    ap.add_argument('--quiet', action='store_true', help='只输出汇总')
+    ap.add_argument('--apply', action='store_true', help='Perform the sync (report only by default).')
+    ap.add_argument('--force', action='store_true', help='Relax the deletion-count threshold.')
+    ap.add_argument('--id', nargs='+', metavar='TID', help='Process only the specified sources.')
+    ap.add_argument('--max-delete', type=int, default=20, help='Upper limit on the number of sources deletable in a single run (default 20).')
+    ap.add_argument('--quiet', action='store_true', help='Output only the summary.')
     args = ap.parse_args()
 
     if _IMPORT_ERR is not None:
-        print(f'[ERROR] 无法导入后端模块：{type(_IMPORT_ERR).__name__}: {_IMPORT_ERR}')
+        print(f"[ERROR] Cannot import backend modules: {type(_IMPORT_ERR).__name__}: {_IMPORT_ERR}")
         return 2
 
     data_dir = etl.DATA_DIR
     if not os.path.isdir(data_dir):
-        print(f'[ERROR] 数据目录不存在：{data_dir}（可用 AJST_DATA_DIR 指定）')
+        print(f"[ERROR] Data directory does not exist: {data_dir} (set it via AJST_DATA_DIR)")
         return 2
 
     info_dir, lc_dir = os.path.join(data_dir, 'info'), os.path.join(data_dir, 'lc')
@@ -286,18 +250,18 @@ def main():
             if d:
                 drift.append((tid, d))
 
-        # ── 报告 ──
+        # The report
         print(f'=== 库 ↔ 文件 一致性（{datetime.now():%Y-%m-%d %H:%M}）===')
-        print(f'文件源 {len(file_ids)} 个 / 库源 {len(db_ids)} 个 / denied {len(denied)} 条')
-        print(f'\n[DB_ONLY ] 库里有、文件里没有：{len(db_only)} 个')
+        print(f"File sources {len(file_ids)} / database sources {len(db_ids)} / denied {len(denied)}")
+        print(f"[DB_ONLY ] in the database but not in the files: {len(db_only)}")
         for tid in db_only:
-            why = 'denied ✓ 可删' if tid in denied else '**未登记 denied，不删**'
+            why = 'denied ✓ deletable' if tid in denied else '**未登记 denied，不删**'
             print(f'    {tid}  ({why})')
-        print(f'\n[FILE_ONLY] 文件里有、库里没有：{len(file_only)} 个')
+        print(f"[FILE_ONLY] in the files but not in the database: {len(file_only)}")
         for tid in file_only:
-            why = '**在 denied 里，拒绝重建**' if tid in denied else '可建'
+            why = '**在 denied 里，拒绝重建**' if tid in denied else 'Can be built'
             print(f'    {tid}  ({why})')
-        print(f'\n[DRIFT   ] 两边都有但内容不同：{len(drift)} 个')
+        print(f"[DRIFT ] in both but with different content: {len(drift)}")
         for tid, d in drift:
             bits = []
             if 'info' in d:
@@ -308,22 +272,19 @@ def main():
 
         n_del = sum(1 for t in db_only if t in denied)
         blocked = [t for t in db_only if t not in denied]
-        print(f'\n汇总：可删 {n_del}（已登记 denied）/ 待裁定 {len(blocked)} / '
-              f'可建 {len([t for t in file_only if t not in denied])} / '
-              f'拒绝重建 {len([t for t in file_only if t in denied])} / 需更新 {len(drift)}')
+        print(f"Summary: deletable {n_del} (registered denied) / pending ruling {len(blocked)} / buildable {len([t for t in file_only if t not in denied])} / rebuild refused {len([t for t in file_only if t in denied])} / needs update {len(drift)}")
 
         if not args.apply:
             any_diff = db_only or file_only or drift
             return 1 if any_diff else 0
 
-        # ── 安全闸 ──
+        # The safety gate
         if n_del > args.max_delete or n_del > max(1, int(0.01 * len(db_ids))):
             if not args.force:
-                print(f'\n[BLOCK] 本次要删 {n_del} 个源，超过阈值（--max-delete {args.max_delete}'
-                      f' 或库内源数 1%）；确认无误后加 --force 重跑。')
+                print(f"[BLOCK] This run would delete {n_del} sources, above the threshold (--max-delete {args.max_delete} or 1% of sources in the database); verify and re-run with --force.")
                 return 2
 
-        # ── 备份 ──
+        # The backup
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         bdir = os.path.join(data_dir, 'backups', f'sync_{stamp}')
         os.makedirs(bdir, exist_ok=True)
@@ -343,22 +304,22 @@ def main():
             rec['lc'] = [dict(zip(LC_KEYS, row)) for row in lc_fp_db(sess, tid)]
             with open(os.path.join(bdir, f'{tid}.json'), 'w', encoding='utf-8') as fh:
                 json.dump(rec, fh, ensure_ascii=False, indent=1)
-        print(f'\n[OK] 库内将被改动的 {len(touched)} 个源已导出到 {bdir}')
+        print(f"[OK] The {len(touched)} sources about to be modified in the database have been exported to {bdir}")
 
-        # ── 执行 ──
+        # Execution
         deleted = built = updated = 0
         for tid in [t for t in db_only if t in denied]:
             t = db_transients[tid]
             sess.query(Lightcurve).filter(Lightcurve.transient_id == tid).delete()
             sess.delete(t)
             deleted += 1
-            print(f'  [DEL ] {tid}（denied.tsv 登记）')
+            print(f"[DEL ] {tid} (registered in denied.tsv)")
 
         sess.commit()
 
         for tid in file_only:
             if tid in denied:
-                print(f'  [SKIP] {tid}: 在 denied.tsv（文件像是被误恢复，拒绝重建）')
+                print(f"[SKIP] {tid}: in denied.tsv (the files look like an accidental restore; rebuild refused)")
                 continue
             etl.import_one_transient(sess, tid)
             etl.import_one_lightcurve(sess, tid)
@@ -367,7 +328,7 @@ def main():
 
         for tid, _ in drift:
             if tid in denied:
-                print(f'  [SKIP] {tid}: 在 denied.tsv（拒绝重建）')
+                print(f"[SKIP] {tid}: in denied.tsv (rebuild refused)")
                 continue
             etl.import_one_transient(sess, tid)
             etl.import_one_lightcurve(sess, tid)
@@ -375,11 +336,10 @@ def main():
             print(f'  [UPD ] {tid}')
 
         sess.commit()
-        print(f'\n同步完成：删除 {deleted} / 新建 {built} / 更新 {updated}；备份见 {bdir}')
+        print(f"Sync finished: deleted {deleted} / built {built} / updated {updated}; see backups in {bdir}")
         if blocked:
-            print(f'[!] 仍有 {len(blocked)} 个源「库里有、文件里没有」但未登记 denied，未处理：'
-                  f'{blocked[:5]}{" …" if len(blocked) > 5 else ""}')
-            print('    先按《数据审核提示词》§3.10 走删源流程（三处齐动）再重跑本脚本。')
+            print(f"[!] {len(blocked)} sources are still \"in the database but not in the files\" without a denied registration; left unprocessed: {blocked[:5]}{' …' if len(blocked) > 5 else ''}")
+            print('First run the source-deletion process of the Data Review Prompt §3.10 (three places changed together), then re-run this script.')
         return 0
     finally:
         sess.close()

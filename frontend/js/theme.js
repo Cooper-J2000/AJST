@@ -1,3 +1,5 @@
+import { getLanguage, setLanguage, t } from './i18n/index.js';
+
 // === 主题管理 ===
 // 明暗（浅色/深色，data-bs-theme）：持久化 localStorage('ajst-theme')；未设置时跟随 prefers-color-scheme；默认深色。
 // 背景配色（7 种马卡龙色，data-bg-palette）：持久化 localStorage('ajst-bg-palette')；默认雾蓝 blue。
@@ -131,4 +133,106 @@ export function academicFonts() {
     title: { family: ACADEMIC_FONT, size: 14 },
     legend: { family: ACADEMIC_FONT, size: 13 },
   };
+}
+
+
+// ─── 顶栏显示设置：配色、明暗与中英文共用同一悬浮窗 ───
+export function initThemePanel(btn) {
+  const panel = document.createElement('div');
+  panel.id = 'themePanel';
+  panel.className = 'theme-panel';
+  panel.style.display = 'none';
+
+  const row1 = document.createElement('div');
+  row1.className = 'theme-panel-row';
+  const label1 = document.createElement('span');
+  label1.className = 'theme-panel-label';
+  label1.textContent = t('配色');
+  const swatches = document.createElement('div');
+  swatches.className = 'theme-panel-swatches';
+  BG_PALETTES.forEach(p => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'theme-swatch';
+    b.title = t(p.name);
+    b.dataset.palette = p.id;
+    b.style.background = p.color;
+    b.addEventListener('click', () => { setBgPalette(p.id); refreshPanel(); });
+    swatches.appendChild(b);
+  });
+  row1.append(label1, swatches);
+
+  const row2 = document.createElement('div');
+  row2.className = 'theme-panel-row';
+  const label2 = document.createElement('span');
+  label2.className = 'theme-panel-label';
+  label2.textContent = t('明暗');
+  [['light', 'bi-sun', '明'], ['dark', 'bi-moon', '暗']].forEach(([mode, icon, text]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'theme-mode-btn';
+    b.dataset.mode = mode;
+    const i = document.createElement('i');
+    i.className = `bi ${icon}`;
+    b.append(i, ` ${t(text)}`);
+    b.addEventListener('click', () => { setTheme(mode); refreshPanel(); });
+    row2.appendChild(b);
+  });
+  row2.prepend(label2);
+
+  const row3 = document.createElement('div');
+  row3.className = 'theme-panel-row';
+  const label3 = document.createElement('span');
+  label3.className = 'theme-panel-label';
+  label3.textContent = t('语言');
+  [['zh', '中文'], ['en', 'English']].forEach(([language, text]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'theme-mode-btn theme-language-btn';
+    b.dataset.language = language;
+    b.textContent = text;
+    b.setAttribute('aria-pressed', String(getLanguage() === language));
+    b.addEventListener('click', () => setLanguage(language));
+    row3.appendChild(b);
+  });
+  row3.prepend(label3);
+
+  panel.append(row1, row2, row3);
+  document.body.appendChild(panel);
+
+  function refreshPanel() {
+    const currentPalette = getBgPalette();
+    swatches.querySelectorAll('.theme-swatch').forEach(s =>
+      s.classList.toggle('active', s.dataset.palette === currentPalette));
+    const mode = getTheme();
+    panel.querySelectorAll('[data-mode]').forEach(b =>
+      b.classList.toggle('active', b.dataset.mode === mode));
+    const language = getLanguage();
+    panel.querySelectorAll('[data-language]').forEach(b => {
+      const active = b.dataset.language === language;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function openPanel() {
+    refreshPanel();
+    panel.style.display = 'block';
+    const rect = btn.getBoundingClientRect();
+    const width = panel.offsetWidth;
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${rect.bottom + 8}px`;
+  }
+  const closePanel = () => { panel.style.display = 'none'; };
+  const isOpen = () => panel.style.display !== 'none';
+
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    if (isOpen()) closePanel(); else openPanel();
+  });
+  panel.addEventListener('click', event => event.stopPropagation());
+  document.addEventListener('click', closePanel);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closePanel(); });
+  window.addEventListener('resize', () => { if (isOpen()) openPanel(); });
 }

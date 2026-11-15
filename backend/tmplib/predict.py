@@ -47,18 +47,18 @@ class TLError(Exception):
 # ── validation helpers (Q-3: one finite-float parser at the boundary) ────────
 
 def _finite(value, name: str) -> float:
-    # bool 显式拒收（审核 P3-5）：float(True)==1.0，否则 z=true 会当 z=1 通过
+    # bool explicitly refused (review P3-5): float(True)==1.0, otherwise z=true would pass as z=1
     if isinstance(value, bool):
         raise TLError("TL_PARAM_NOT_FINITE", 400,
-                      f"{name} 必须是有限数值，得到布尔值 {value!r}")
+                      f"{name} must be a finite number, got the boolean {value!r}")
     try:
         v = float(value)
     except (TypeError, ValueError):
         raise TLError("TL_PARAM_NOT_FINITE", 400,
-                      f"{name} 必须是有限数值，得到 {value!r}") from None
+                      f"{name} must be a finite number, got {value!r}") from None
     if not math.isfinite(v):
         raise TLError("TL_PARAM_NOT_FINITE", 400,
-                      f"{name} 必须是有限数值，得到 {value!r}")
+                      f"{name} must be a finite number, got {value!r}")
     return v
 
 
@@ -71,11 +71,11 @@ def _epoch_list(value, name: str) -> list[float] | None:
     if value is None:
         return None
     if not isinstance(value, (list, tuple)) or not value:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, f"{name} 必须是非空数值列表")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, f"{name} must be a non-empty numeric list")
     out = sorted({_finite(v, name) for v in value})
     if len(out) > MAX_POINTS:
         raise TLError("TL_QUOTA", 400,
-                      f"{name} 长度 {len(out)} 超过上限 {MAX_POINTS}（不截断）",
+                      f"The length of {name} ({len(out)}) exceeds the upper limit {MAX_POINTS} (not truncated)",
                       limit=MAX_POINTS, got=len(out))
     return out
 
@@ -86,7 +86,7 @@ def _reddening(body: dict):
     if spec is None:
         return None
     if not isinstance(spec, dict):
-        raise TLError("TL_INCONSISTENT_ARGS", 400, "reddening 必须是对象")
+        raise TLError("TL_INCONSISTENT_ARGS", 400, 'reddening must be an object')
     cs = engine.require()
     law_name = spec.get("law", "grey")
     if law_name == "grey":
@@ -97,19 +97,18 @@ def _reddening(body: dict):
         beta = spec.get("beta")
         if beta is None:
             raise TLError("TL_DECLARE_MISSING", 400,
-                          "reddening.law=powerlaw 必须给 beta（该律无引用台账条目，"
-                          "β 由调用方提供并自行论证）")
+                          'reddening.law=powerlaw requires beta (this law has no reference-ledger entry; β is provided by the caller, who must justify it)')
         law = cs.PowerLawLaw(_finite(beta, "reddening.beta"))
     else:
         raise TLError("TL_INCONSISTENT_ARGS", 400,
-                      f"reddening.law 必须是 grey/ccm89/powerlaw，得到 {law_name!r}")
+                      f"reddening.law must be grey/ccm89/powerlaw, got {law_name!r}")
     r_v = _opt_finite(spec.get("r_v"), "reddening.r_v")
     if r_v is not None and r_v <= 0:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, "reddening.r_v 必须 > 0")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, 'reddening.r_v must be > 0')
     mw = _opt_finite(spec.get("mw_ebv"), "reddening.mw_ebv") or 0.0
     host = _opt_finite(spec.get("host_ebv"), "reddening.host_ebv") or 0.0
     if mw < 0 or host < 0:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, "reddening 的 E(B-V) 必须 ≥ 0")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, 'The E(B-V) of reddening must be ≥ 0')
     return cs.Reddening(mw_E_B_V=mw, host_E_B_V=host,
                         r_v_mw=r_v or 3.1, r_v_host=r_v or 3.1, law=law)
 
@@ -189,28 +188,26 @@ def resolve_time_origin(spec, user_mjd, catalog, root: Path) -> dict:
         out["t_zero_mjd"] = zero
         if cat_mjd is not None:
             out["suggested_mjd"] = cat_mjd
-            out["suggested_source"] = (f"transients.t0 of {cat_id}（从库反查；"
-                                       "模板未声明绝对日期）")
+            out["suggested_source"] = (f"transients.t0 of {cat_id} (looked up from the library; the template declares no absolute date)")
             if zero is not None:
                 out["offset_vs_catalog_t0_days"] = round(zero - cat_mjd, 4)
     elif ez_kind == "fixed" and _effective_ez_unit(spec) == "mjd":
         out["kind"] = "epoch-zero-value"
         out["t_zero_mjd"] = float(ez.get("value"))
         out["suggested_mjd"] = float(ez.get("value"))
-        out["suggested_source"] = "epoch_zero.value 声明"
+        out["suggested_source"] = 'epoch_zero.value declaration'
     else:  # fixed with a relative unit (day/s): the zero is relative
         out["kind"] = "epoch-zero-source"
         if cat_mjd is not None:
             out["t_zero_mjd"] = cat_mjd
             out["suggested_mjd"] = cat_mjd
-            out["suggested_source"] = (f"transients.t0 of {cat_id}（从库反查；"
-                                       "模板未声明绝对日期）")
+            out["suggested_source"] = (f"transients.t0 of {cat_id} (looked up from the library; the template declares no absolute date)")
     if cat_mjd is not None:
         out["catalog_t0_mjd"] = cat_mjd
 
     if user_mjd is not None:
         out["kind"] = "user-supplied"
-        out["source"] = f"用户输入基准时刻 MJD {user_mjd}"
+        out["source"] = f"User-entered reference epoch MJD {user_mjd}"
     return out
 
 
@@ -253,37 +250,37 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     # Q-1: id shape and existence.
     tid = body.get("template_id")
     if not isinstance(tid, str) or not paths.valid_id(tid):
-        raise TLError("TL_TEMPLATE_UNKNOWN", 404, f"非法模板 id: {tid!r}")
+        raise TLError("TL_TEMPLATE_UNKNOWN", 404, f"Invalid template id: {tid!r}")
     known = cs.manifests(base)
     if tid not in known:
         raise TLError("TL_TEMPLATE_UNKNOWN", 404,
-                      f"模板 {tid!r} 不存在（可用: {', '.join(sorted(known))}）",
+                      f"Template {tid!r} does not exist (available: {', '.join(sorted(known))})",
                       available=sorted(known))
     spec = cs.TemplateSpec.from_yaml(known[tid])  # ST-7: directed read
 
     band = body.get("band")
     if not isinstance(band, str) or not band:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, "band 必填且非空（大小写敏感）")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, 'band is required and must be non-empty (case-sensitive)')
 
     z = _opt_finite(body.get("z"), "z")
     if z is None:
         z = float(spec.z)
     if z < 0:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, f"z 必须 ≥ 0，得到 {z}")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, f"z must be ≥ 0, got {z}")
 
     mode = body.get("mode", "auto")
     if mode not in ("auto", "band", "mono"):
         raise TLError("TL_INCONSISTENT_ARGS", 400,
-                      f"mode 必须是 auto/band/mono，得到 {mode!r}")
+                      f"mode must be auto/band/mono, got {mode!r}")
 
-    # time_origin: null (= 该模板自己的 T0) or a finite positive MJD (Q-4).
+    # time_origin: null (= the template's own T0) or a finite positive MJD (Q-4).
     time_origin_raw = body.get("time_origin")
     user_mjd = None
     if time_origin_raw is not None:
         user_mjd = _finite(time_origin_raw, "time_origin")
         if user_mjd <= 0:
             raise TLError("TL_PARAM_NOT_FINITE", 400,
-                          "time_origin 必须是正的 MJD 或 null")
+                          'time_origin must be a positive MJD or null')
 
     # Q-11: only an explicit event-t0 demand on a first_point template refuses.
     if (body.get("require_time_origin_kind") == "event-t0"
@@ -291,8 +288,7 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
         alts = sorted(t for t, p in known.items()
                       if (_epoch_zero_safe(cs, p).get("kind")) != "first_point")
         raise TLError("TL_TIME_ORIGIN_UNAVAILABLE", 409,
-                      f"模板 {tid} 的零点是表内最早一行，不是事件时刻；"
-                      "可留空（按形状比较）或改用其它模板",
+                      f"The zeropoint of template {tid} is the earliest row in the table, not the event time; it can be left empty (compare by shape) or another template can be used instead",
                       epoch_zero_kind="first_point",
                       suggested_mjd=catalog_t0_mjd(catalog),
                       alternatives=alts)
@@ -309,30 +305,28 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     if z < lim["low_z"] and not declared_low_ok:
         if mu_in is None and d_l_in is None and not allow_low_z:
             raise TLError("TL_LOW_Z_DISTANCE", 409,
-                          f"z={z:g} < {lim['low_z']:g}：本征速度给出的距离误差比宇宙学"
-                          "本身还大，宇宙学 d_L 在此不是一个测量。请给 mu / d_l_mpc，"
-                          "或显式 allow_low_z=true（TXT-13）",
+                          f"z={z:g} < {lim['low_z']:g}: the distance uncertainty from the peculiar velocity is larger than the cosmology itself, so the cosmological d_L is not a measurement here. Please give mu / d_l_mpc, or set allow_low_z=true explicitly (TXT-13)",
                           z=z, low_z=lim["low_z"])
 
     # Q-6: extrapolation is opt-in and acknowledged.
     extrapolation = body.get("extrapolation", "reject")
     if extrapolation not in ("reject", "linear"):
         raise TLError("TL_INCONSISTENT_ARGS", 400,
-                      f"extrapolation 必须是 reject/linear，得到 {extrapolation!r}")
+                      f"extrapolation must be reject/linear, got {extrapolation!r}")
     if extrapolation == "linear" and not body.get("advanced_ack"):
         raise TLError("TL_INCONSISTENT_ARGS", 400,
-                      "extrapolation=linear 需要 advanced_ack=true（外推默认不开放，F-28）")
+                      'extrapolation=linear requires advanced_ack=true (extrapolation is not open by default, F-28)')
 
     # Q-5 + F-44: epoch list cap (no silent truncation); n_times clamp is echoed.
     times_rest = _epoch_list(body.get("times_rest_days"), "times_rest_days")
     times_obs = _epoch_list(body.get("times_obs_days"), "times_obs_days")
     if times_rest is not None and times_obs is not None:
         raise TLError("TL_INCONSISTENT_ARGS", 400,
-                      "times_rest_days 与 times_obs_days 只能给一个")
+                      'Only one of times_rest_days and times_obs_days can be given')
     n_times_req = body.get("n_times", 300)
     if not isinstance(n_times_req, (int, float)) or isinstance(n_times_req, bool) \
             or not math.isfinite(n_times_req) or int(n_times_req) < 1:
-        raise TLError("TL_PARAM_NOT_FINITE", 400, "n_times 必须是正整数")
+        raise TLError("TL_PARAM_NOT_FINITE", 400, 'n_times must be a positive integer')
     n_times = min(int(n_times_req), POINTS_MAX)
     n_times_clamped = n_times != int(n_times_req)
 
@@ -344,12 +338,12 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     stale = registry.stale_reasons(npz, spec, base)
     if stale:
         raise TLError("TL_STALE", 409,
-                      f"模板 {tid} 的面已陈旧（{', '.join(stale)}），需先重建",
+                      f"The surface of template {tid} is stale ({', '.join(stale)}); rebuild it first",
                       stale_because={"engine_inputs": stale,
                                      "catalog_rows": None, "filter_vendor": None})
 
-    # 第 7 项指纹（F-52）：库行漂移 ⇒ 同一道 E-12 拒绝。路由层已用短 session
-    # 算好 live hash 传进来（ST-1）；没传 = 无绑定/库暂不可达，记 note 不拒。
+    # The item-7 fingerprint (F-52): catalog-row drift ⇒ the same E-12 refusal. The route layer already
+    # computed the live hash with a short session and passed it in (ST-1); not passed = unbound/catalog temporarily unreachable, noted without refusing.
     lib = None
     try:
         lib = paths.read_library(base)
@@ -360,11 +354,10 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     notes = []
     if recorded_rows and entry.get("extract"):
         if rows_live_hash is None:
-            notes.append("第 7 项指纹（catalog rows）本次未验证：无库绑定或库暂不可达")
+            notes.append('Fingerprint item 7 (catalog rows) was not verified this time: no library binding, or the library is temporarily unreachable')
         elif rows_live_hash != recorded_rows:
             raise TLError("TL_STALE", 409,
-                          f"模板 {tid} 冻结行集与库当前数据不符（rows_sha256 漂移，"
-                          "CA-11）：需重新取数并重声明（向导重建）",
+                          f"The frozen row set of template {tid} does not match the library's current data (rows_sha256 drift, CA-11): re-fetch the data and re-declare (wizard rebuild)",
                           stale_because={"engine_inputs": [],
                                          "catalog_rows": ["rows-drifted"],
                                          "filter_vendor": None})
@@ -384,8 +377,7 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
         clipped = [float(v) for v in dropped]
         if kept.size == 0:
             raise TLError("TL_OUT_OF_DOMAIN", 409,
-                          f"请求时刻全部落在模板适用窗 t∈[{surf.t_valid[0]:g}, "
-                          f"{surf.t_valid[1]:g}] 天（静止系）之外",
+                          f"All requested times fall outside the template's validity window t∈[{surf.t_valid[0]:g}, {surf.t_valid[1]:g}] days (rest frame)",
                           t_valid_days=[float(surf.t_valid[0]), float(surf.t_valid[1])],
                           clipped_epochs=clipped)
         times_obs_days = kept
@@ -397,9 +389,9 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
         distance = cs.Distance(d_L_Mpc=d_l_in, kind="measured", z=z,
                                source="api caller d_L_Mpc")
     elif allow_low_z and z < lim["low_z"] and not declared_low_ok:
-        # F-24 的放行必须随距离对象进引擎：引擎对 relocated / 声明 cosmological
-        # 的模板自建距离时不带 allow_low_z（template.py），不在此显式构造，
-        # 上面的宿主侧校验就是一道死开关。
+        # F-24's release must enter the engine with the distance object: the engine builds distances itself for relocated / declared-cosmological
+        # templates without allow_low_z (template.py); without constructing it explicitly here,
+        # the host-side validation above is a dead switch.
         distance = cs.Distance.cosmological_at(z, allow_low_z=True)
 
     pred = cs.predict_template(tid, band, z=z, root=base,
@@ -408,8 +400,8 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
                                distance=distance,
                                extrapolation=extrapolation)
 
-    # ST-15/E-20：vendor 漂移不阻断（引擎按快照算的数仍自洽），但必须随曲线
-    # 显形（审核 P3-3：此前只进 API-1/13，预测/导出响应看不到 CA-01）。
+    # ST-15/E-20: vendor drift does not block (the engine's snapshot-based numbers stay self-consistent), but it must surface with each curve
+    # (review P3-3: previously only API-1/13 saw it; prediction/export responses never saw CA-01).
     vendor_note = None
     try:
         vendor = guard.vendor_axis(base)
@@ -418,7 +410,7 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     vendor_alert = []
     if vendor.get("ok") is False:
         vendor_alert.append("CA-01")
-        vendor_note = vendor.get("message") or "滤光片 vendor 快照与现文件不一致"
+        vendor_note = vendor.get("message") or 'The filter vendor snapshot does not match the current file'
 
     t_origin = resolve_time_origin(spec, user_mjd, catalog, base)
     dom = domain.judge(pred, requested_mode=mode, clipped_epochs=clipped,
@@ -448,7 +440,7 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     try:
         mu = mudelta.compute_mu(spec, catalog, entry)
     except Exception:
-        mu = None  # μ 披露失败不拖垮曲线本身（IA-3 精神）
+        mu = None  # A μ disclosure failure does not drag down the curve itself (IA-3's spirit)
 
     curve = {
         "kind": "template-prediction",
@@ -468,7 +460,7 @@ def predict_curve(body: dict, *, catalog: dict | None = None,
     if vendor_note:
         notes.append(vendor_note)
     if n_times_clamped:
-        notes.append(f"n_times 已钳到 {POINTS_MAX}（请求 {int(n_times_req)}，F-44）")
+        notes.append(f"n_times has been clamped to {POINTS_MAX} (requested {int(n_times_req)}, F-44)")
     return {
         "code": "TL_OK",
         "curve": _sanitize(curve),

@@ -1,13 +1,4 @@
-"""
-导出接口
-GET /api/export/transients?format=csv&...   — 导出暂现源列表
-GET /api/export/lightcurves/<tid>?format=csv[&t_ref=...] — 导出单源光变（全列 + MJD）
-GET /api/export/host_photometry/<tid>?format=csv — 导出单源宿主测光（含改正后星等）
-
-光变导出的 t_ref（基准时刻，决定 time 列 = (MJD − t_ref)×86400 秒）：
-  缺省或 't0' → 该源 T0；纯数字 → 视为 MJD；否则按 ISO UTC 时间解析。
-  MJD 列始终为绝对值，不随 t_ref 变化；无 MJD 的行（源无 T0）time 保持库中原值。
-"""
+"Export endpoints. GET /api/export/transients?format=csv&... — export the transient list. GET /api/export/lightcurves/<tid>?format=csv[&t_ref=...] — export one source's light curve (all columns + MJD). GET /api/export/host_photometry/<tid>?format=csv — export one source's host photometry (with corrected magnitudes). The t_ref of the light-curve export (reference epoch, determining the time column = (MJD − t_ref)×86400 seconds): empty or 't0' → the source's T0; pure number → treated as MJD; otherwise parsed as ISO UTC time. The MJD column is always absolute and does not change with t_ref; rows without MJD (source without T0) keep the database's original time value."
 import csv, io
 from datetime import datetime
 from flask import Blueprint, request, Response
@@ -19,7 +10,7 @@ export_bp = Blueprint('export', __name__)
 
 
 def _parse_t_ref(raw, t0_mjd):
-    """基准时刻 → MJD。返回 (ref_mjd, label)；缺省/异常回退 T0。"""
+    'Reference epoch → MJD. Returns (ref_mjd, label); falls back to T0 on default/error.'
     if not raw or raw.strip().lower() == 't0':
         return t0_mjd, 't0'
     s = raw.strip()
@@ -39,8 +30,8 @@ def _parse_t_ref(raw, t0_mjd):
 @export_bp.route('/transients', methods=['GET'])
 @require_export_auth
 def export_transients():
-    # NOTE(增长点): JSON 分支对全表逐行 to_dict（含 comment/extra_data 大字段），
-    # 无分页。当前规模（数百源）可接受；源数量上万后应加分页或改用 CSV。
+    # NOTE(growth point): the JSON branch does a whole-table to_dict per row (including the comment/extra_data large fields),
+    # with no pagination. Acceptable at the current scale (hundreds of sources); once sources exceed ten thousand, add pagination or switch to CSV.
     fmt = request.args.get('format', 'csv')
     sess = get_session()
     try:
@@ -84,11 +75,11 @@ def export_lightcurves(tid):
             Lightcurve.transient_id == tid
         ).order_by(Lightcurve.time).all()
 
-        # 基准时刻即 T0（缺省）时直接用库存 time（缓存列原值，避免经 MJD 往返的浮点噪声）
+        # When the reference epoch is T0 (the default), use the catalog's time directly (the cache column's original value, avoiding floating-point noise from an MJD round-trip)
         rebase = ref_mjd is not None and ref_mjd != t0_mjd
 
         def _time_at_ref(r):
-            """time 列按基准时刻重算（有 MJD 时）；无 MJD 的行保持库中原值。"""
+            "Recompute the time column against the reference epoch (when MJD exists); rows without MJD keep the database's original value."
             if rebase and r.mjd is not None:
                 return (r.mjd - ref_mjd) * 86400.0
             return r.time
@@ -145,13 +136,7 @@ def export_lightcurves(tid):
 @export_bp.route('/host_photometry/<tid>', methods=['GET'])
 @require_export_auth
 def export_host_photometry(tid):
-    """导出宿主星系测光表。
-
-    mag_gextcor 为银河系消光改正后星等（原星等系统不变）：gext_corr=true 的行
-    mag_gextcor=mag；未改正行实时按 CSFD+Rv3.1+P92 计算（mag − A_λ，
-    extinction.correct_host_phot 只算不写），无法改正（无坐标/波段无波长/
-    依赖不可用）时留空。坐标取宿主 ra/dec，缺省回退暂现源坐标。
-    """
+    "Export the host-galaxy photometry table. mag_gextcor is the magnitude after Galactic extinction correction (the original magnitude system unchanged): for gext_corr=true rows mag_gextcor=mag; uncorrected rows are computed on the fly with CSFD+Rv3.1+P92 (mag − A_λ, extinction.correct_host_phot computes without writing); left empty when uncorrectable (no coordinates/band without wavelength/dependencies unavailable). Coordinates come from the host ra/dec, falling back to the transient's coordinates by default."
     fmt = request.args.get('format', 'csv')
     sess = get_session()
     try:
@@ -180,12 +165,12 @@ def export_host_photometry(tid):
             except (TypeError, ValueError):
                 mag = None
             if gexted or mag is None:
-                mag_gc, alam = mag, ''       # 已改正行原样；无 mag 行留空
+                mag_gc, alam = mag, ''       # Corrected rows as-is; rows without mag left empty
             elif corr.get('ok') and c.get('applied'):
                 mag_gc = round(c['mag_corr'], 4)
                 alam = round(c['A_lambda'], 4)
             else:
-                mag_gc, alam = '', ''        # 未改正但无法计算改正
+                mag_gc, alam = '', ''        # Uncorrected but the correction cannot be computed
             rows.append({
                 'band': p.get('band'), 'mag': mag,
                 'mag_err': p.get('mag_err'),

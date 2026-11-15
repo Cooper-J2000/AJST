@@ -1,24 +1,4 @@
-"""L2: specphot **P1b 收口验收**（02b §3.14 / §9 P1b 行：预处理与稳健性 · 读侧两段）。
-
-覆盖（T-75/T-78/T-79 的 P1b 可测半段 + Q-33/W-36/W-37 的服务端半段）：
-  T-75①  由 test_l1_specphot_p1b_baseline.py 承载（golden 逐字节，比较域按
-          F-113③ + 掩膜/离群新行为族裁量），本文件不重复。
-  T-75②  preprocess_hash 可复算：同一编码规则两次独立计算得同一串、非空、
-          恒等态不随请求变化；preprocess.identity=true。
-  T-75③  缓存键双哈希（F-107③/ST-3）：键序列含 mask_hash 与 preprocess_hash；
-          同谱只差 factor ⇒ 键必不同；smooth_px 不在任何哈希键集。
-  T-78   errcol_verdict 六值闭集、判定序唯一命中即停（五种注入各归其位，
-          constant 与 flat_relative 不互串）；has_err 与 verdict 独立回显；
-          非	ok ⇒ 回落/坚持二选一（CA-47①②），errcol_accepted 如实回显。
-  T-79① 静态扫描（AST）：backend/specphot 全部源码的 least_squares 调用无
-          loss=/f_scale（F-111①）；③ 离群候选只回显 n_outlier_flagged，
-          未经 U-52 确认前 n_masked_pixels 与 mask_hash 不变。
-  Q-33   preprocess{} 形态校验（factor 闭集/ranges/smooth/errcol_choice）；
-          factor>1 与 smooth ⇒ E-13(501 phase='P2')。
-  W-36   U-13 框选与 U-50 手输同段 ⇒ 布尔并集后 n_masked_pixels 不翻倍；
-          自动表（F-72①②）默认剔除并入掩膜与 mask_hash。
-纪律：全链只读；seed 无随机判据（语料全部显式构造）；上传件不落盘。
-"""
+"L2: specphot's **P1b closing acceptance** (02b §3.14 / §9's P1b row: preprocessing and robustness · the two read-side slices). Coverage (T-75/T-78/T-79' P1b-measurable halves + Q-33/W-36/W-37' server halves): T-75① is carried by test_l1_specphot_p1b_baseline.py (the golden byte-for-byte, with the comparison domain per F-113③ + the mask/outlier new-behavior-family discretion); not repeated here. T-75②: preprocess_hash is recomputable: the same encoding rules computed twice independently give the same string, non-empty, unchanged across requests in the identity state; preprocess.identity=true. T-75③: the cache key's dual hash (F-107③/ST-3): the key sequence contains mask_hash and preprocess_hash; the same spectrum differing only by factor ⇒ different keys for sure; smooth_px in no hash key set. T-78: errcol_verdict's six-value closed set with a unique verdict order, stopping on first hit (five injections each landing in place, with constant and flat_relative never crossing); has_err and the verdict echo independently; non-ok ⇒ the either/or of fallback/keep (CA-47①②), with errcol_accepted echoed faithfully. T-79① the static scan (AST): no least_squares call in all of backend/specphot's source carries loss=/f_scale (F-111①); ③ outlier candidates only echo n_outlier_flagged, with n_masked_pixels and mask_hash unchanged before U-52's confirmation. Q-33: preprocess{}'s form validation (the factor closed set/ranges/smooth/errcol_choice); factor>1 and smooth ⇒ E-13(501 phase='P2'). W-36: U-13's box selection and U-50's hand entry over the same segment ⇒ n_masked_pixels does not double after the boolean union; the automatic tables (F-72①②) are removed by default and merged into the mask and mask_hash. Discipline: read-only end to end; no randomized criteria among the seeds (the corpus all explicitly constructed); uploads never written to disk."
 import ast
 import json
 import math
@@ -38,7 +18,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 ERRCOL_VERDICTS = ('ok', 'all_zero', 'constant', 'nonfinite', 'negative',
                    'flat_relative')
 
-# ─── 语料（40 点 ≥ 30：相对散布步可判域；λ 避开全部掩膜表覆盖区） ──────────
+# Corpus (40 points ≥ 30: the relative-scatter step is in its decidable domain; λ avoids all mask-table coverage regions)
 LAMS = [4000.0 + 2.5 * i for i in range(40)]
 F0 = 1e-14
 CC = {'band': 'p1b-r', 'lam_aa': [3990.0, 4050.0, 4110.0],
@@ -47,7 +27,7 @@ ANCHOR = [{'band': 'p1b-r', 'mag': 18.0, 'mag_system': 'AB', 'mag_err': 0.05}]
 
 
 def _flux40():
-    return [F0 * (1.0 + 0.3 * math.sin(i * 1.7)) for i in range(40)]      # 非平谱
+    return [F0 * (1.0 + 0.3 * math.sin(i * 1.7)) for i in range(40)]      # Non-flat spectrum
 
 
 def _body(flux=None, flux_err=None, **over):
@@ -60,7 +40,7 @@ def _body(flux=None, flux_err=None, **over):
 
 
 def _body_lam(lams, flux=None, flux_err=None, curve=None, **over):
-    """等长换轴语料：flux/flux_err 随 lams 截齐，通带随之给出（避免 E-04）。"""
+    'Equal-length axis-swap corpus: flux/flux_err are trimmed to lams, with the passband given accordingly (avoiding E-04).'
     n = len(lams)
     body = _body(flux=(flux or _flux40())[:n], flux_err=flux_err, **over)
     body['spectrum']['lam_aa'] = list(lams)
@@ -93,10 +73,10 @@ def _post(client, body):
     return _json(client.post('/api/specphot/photometry', json=body))
 
 
-# ═══ T-75②：preprocess_hash 可复算 + 恒等态不随请求变化 ═══════════════════
+# T-75②: preprocess_hash is recomputable + the identity state does not vary with the request
 
 def _f80(v):
-    """F-80①–④ 的**独立**测试实现（与 preprocess.f80_val 同规则、异实现）。"""
+    'An **independent** test implementation of F-80①–④ (same rules as preprocess.f80_val, different implementation).'
     if v is None:
         return 'null'
     if v is True:
@@ -122,15 +102,15 @@ def test_t75_2_preprocess_hash_recomputable_identity_true(client):
     pp = d['preprocess']
     assert pp['identity'] is True and pp['errcol_verdict'] == 'ok' \
         and pp['errcol_accepted'] is False
-    # 独立复算：键序 = {factor, mask_hash, errcol_verdict, errcol_accepted,
-    # spec_hash, 版本戳}（§4.2 preprocess{} 行 = 唯一载体）
+    # Independent recomputation: the key order = {factor, mask_hash, errcol_verdict, errcol_accepted,
+    # spec_hash, the version stamp} (the §4.2 preprocess{} row = the sole carrier)
     seq = '[' + ','.join(_f80(x) for x in
                          [1, d['mask_hash'], 'ok', False, d['spec_hash'],
                           SPEC_PHOT_VERSION]) + ']'
     import hashlib
     h = hashlib.sha256(seq.encode('utf-8')).hexdigest()[:12]
     assert pp['preprocess_hash'] == h and h
-    # 恒等态不随请求变化：同谱换一个通带（不同 ckey、独立复算）⇒ 同串
+    # The identity state does not vary with the request: the same spectrum with a different passband (different ckey, independent recomputation) ⇒ the same string
     cc2 = dict(CC, band='p1b-b', lam_aa=[4000.0, 4060.0, 4120.0])
     d2 = _post(client, _body(bands=['p1b-b'], custom_curves=[cc2],
                              anchor_rows=[{'band': 'p1b-b', 'mag': 18.0,
@@ -139,13 +119,11 @@ def test_t75_2_preprocess_hash_recomputable_identity_true(client):
 
 
 def test_t75_3_cache_key_contains_both_hashes(client):
-    """缓存键双哈希（F-107③）：键序列含 mask_h 与 pp_h 两项（源码级）；只差
-    factor 的两个 preprocess_hash 必不同（⇒ 缓存键必不同），smooth_px 不进
-    preprocess_hash 键集（F-109⑤；其字面不在 preprocess_hash 输入序列里）。"""
+    'Cache-key dual hashes (F-107③): the key sequence contains the two items mask_h and pp_h (source level); two preprocess_hashes differing only in factor must differ (⇒ the cache keys must differ), and smooth_px does not enter the preprocess_hash key set (F-109⑤; its literal is not in the preprocess_hash input sequence).'
     src = open(os.path.join(_REPO_ROOT, 'backend', 'specphot', 'photometry.py'),
                encoding='utf-8').read()
-    assert re.search(r'mask_h,\s*pp_h,', src), 'ST-3 缓存键缺双哈希项'
-    # smooth_px 不进 preprocess_hash 键集（F-109⑤）：取该函数的 AST 片段判词
+    assert re.search(r'mask_h,\s*pp_h,', src), 'The ST-3 cache key is missing the dual-hash items'
+    # smooth_px does not enter the preprocess_hash key set (F-109⑤): judged on the AST fragment of that function
     pp_src = open(os.path.join(_REPO_ROOT, 'backend', 'specphot', 'preprocess.py'),
                   encoding='utf-8').read()
     tree = ast.parse(pp_src)
@@ -153,17 +131,17 @@ def test_t75_3_cache_key_contains_both_hashes(client):
               and n.name == 'preprocess_hash')
     ret = next(n for n in ast.walk(fn) if isinstance(n, ast.Return))
     assert 'smooth' not in ast.unparse(ret.value), \
-        'smooth_px 不得进入 preprocess_hash'
-    # 结构级：只差 factor ⇒ 两串必不同（同谱两次这样的请求不得命中同一缓存项）
+        'smooth_px must not enter preprocess_hash'
+    # Structural level: differing only in factor ⇒ the two strings must differ (two such requests for the same spectrum must not hit the same cache entry)
     mask_h, sh = 'abcdef123456', '0123456789abcdef'
     assert pre.preprocess_hash(mask_h, 1, 'ok', False, sh) \
         != pre.preprocess_hash(mask_h, 2, 'ok', False, sh)
-    # mask_hash 变 ⇒ preprocess_hash 随之变（四类并集是它的输入）
+    # mask_hash changes ⇒ preprocess_hash changes with it (the union of the four kinds is its input)
     assert pre.preprocess_hash('a' * 12, 1, 'ok', False, sh) \
         != pre.preprocess_hash('b' * 12, 1, 'ok', False, sh)
 
 
-# ═══ T-78：误差列退化六值闭集、判定序、二选一确认 ══════════════════════════
+# T-78: the six-value closed set of error-column degeneracy, the verdict order, and the either-or confirmation
 
 def test_t78_1_verdict_closed_set_six_values():
     assert pre.ERRCOL_VERDICTS == ERRCOL_VERDICTS
@@ -172,20 +150,19 @@ def test_t78_1_verdict_closed_set_six_values():
 
 
 def test_t78_2_all_zero_column_verdict_and_has_err_independent(client):
-    """三列齐但全 0 ⇒ has_err=true 且 verdict='all_zero'（第 3 步先命中，
-    0/0 从不被评估、不得是 constant）；两键同时回显互不顶替（T-78③）。"""
+    "All three columns present but all 0 ⇒ has_err=true and verdict='all_zero' (step 3 hits first; 0/0 is never evaluated and must not be constant); the two keys are echoed together without displacing each other (T-78③)."
     d = _post(client, _body(flux_err=[0.0] * 40))
     assert d['read_stats']['has_err'] is True
     assert d['preprocess']['errcol_verdict'] == 'all_zero'
     assert d['preprocess']['errcol_accepted'] is False
-    # 非 ok ⇒ 回落 F-54 代理（F-110②）+ CA-47②；sigma_method 回 V-8 词表
+    # Not ok ⇒ fall back to the F-54 proxy (F-110②) + CA-47②; sigma_method returns to the V-8 vocabulary
     assert d['results'][0]['sigma_method'] in ('second_diff', 'mad_window', 'mixed')
     ca47 = [w for w in d['warnings'] if w['code'] == 'CA-47']
     assert ca47 and '2' in ca47[0].get('reason', '') and 'all_zero' in ca47[0]['message']
 
 
 def test_t78_2_negative_first_even_with_half_nonfinite(client):
-    """半数非有限且含一个负值 ⇒ negative（第 1 步先命中，不落 nonfinite）。"""
+    'Half non-finite and containing one negative value ⇒ negative (step 1 hits first; it does not fall to nonfinite).'
     ferr = [None] * 20 + [-1e-15] + [1e-15] * 19
     d = _post(client, _body(flux_err=ferr))
     assert d['preprocess']['errcol_verdict'] == 'negative'
@@ -198,11 +175,11 @@ def test_t78_2_nonfinite_over_half(client):
 
 
 def test_t78_2_constant_column(client):
-    """σ ≡ c（c>0）⇒ constant；verdict=ok 之外的坚持/回落两支都可达。"""
+    'σ ≡ c (c>0) ⇒ constant; outside verdict=ok, both the insist and fall-back branches are reachable.'
     d = _post(client, _body(flux_err=[1e-15] * 40))
     assert d['preprocess']['errcol_verdict'] == 'constant'
     assert d['results'][0]['sigma_method'] in ('second_diff', 'mad_window')
-    # 用户坚持（as_provided）⇒ sigma_method='spec_err' + CA-47① 常驻 +
+    # User insists (as_provided) ⇒ sigma_method='spec_err' + CA-47① persistent +
     # errcol_accepted=true（F-110③）
     d2 = _post(client, _body(flux_err=[1e-15] * 40,
                              preprocess={'errcol_choice': 'as_provided'}))
@@ -215,8 +192,7 @@ def test_t78_2_constant_column(client):
 
 
 def test_t78_2_flat_relative_column(client):
-    """σ = 0.05·|F|（F 平滑）⇒ flat_relative（第 4 步不中：σ 自身散布大；
-    第 5 步 r 的相对散布 < 容差）。"""
+    "σ = 0.05·|F| (F smoothed) ⇒ flat_relative (step 4 does not hit: σ itself has large scatter; step 5's relative scatter of r < the tolerance)."
     flux = [F0 * (1.0 + 0.01 * i) for i in range(40)]
     ferr = [0.05 * f for f in flux]
     d = _post(client, _body(flux=flux, flux_err=ferr))
@@ -224,57 +200,57 @@ def test_t78_2_flat_relative_column(client):
 
 
 def test_t78_2_flat_flux_constant_sigma_is_constant_not_flat_relative(client):
-    """F 平坦且 σ ≡ c ⇒ constant（固定序，保守；与 flat_relative 不互串）。"""
+    'F flat and σ ≡ c ⇒ constant (fixed order, conservative; not confused with flat_relative).'
     flux = [F0] * 40
     d = _post(client, _body(flux=flux, flux_err=[1e-15] * 40))
     assert d['preprocess']['errcol_verdict'] == 'constant'
 
 
 def test_t78_2_ok_column_varied(client):
-    """正常离散误差列 ⇒ ok；每个注入只回显一个 verdict 值（单值枚举键）。"""
+    'A normally discrete error column ⇒ ok; each injection echoes exactly one verdict value (a single-valued enum key).'
     ferr = [1e-15 * (1.0 + 0.7 * math.sin(i * 2.3)) for i in range(40)]
     d = _post(client, _body(flux_err=ferr))
     assert d['preprocess']['errcol_verdict'] == 'ok'
     assert d['preprocess']['errcol_accepted'] is False
-    # 值集恰为闭集：响应里的枚举键是单值字符串
+    # The value set is exactly the closed set: the enum keys in the response are single-valued strings
     assert d['preprocess']['errcol_verdict'] in ERRCOL_VERDICTS
 
 
 def test_t78_2_n_err_below_30_ok_still_needs_ca21(client):
-    """n_err<30：相对散布步跳过、末位 ok 同挂 CA-21（点数总则，F-110①）。"""
+    'n_err<30: the relative-scatter step is skipped and the final ok also carries CA-21 (the point-count general rule, F-110①).'
     lams = [4000.0 + 10.0 * i for i in range(12)]
     ferr = [1e-15 * (1.0 + 0.5 * math.sin(i * 2.1)) for i in range(12)]
     d = _post(client, _body_lam(lams, flux_err=ferr))
     assert d['preprocess']['errcol_verdict'] == 'ok'
     ca21 = [w for w in d['warnings'] if w['code'] == 'CA-21']
-    assert any('误差列' in w['message'] and '< 30' in w['message'] for w in ca21)
+    assert any('error column' in w['message'] and '< 30' in w['message'] for w in ca21)
 
 
 def test_t78_2_judgment_order_all_zero_before_constant(client):
-    """判定序本身可测（函数级直注）：全 0 列在第 3 步命中；容差与常量表同值。"""
+    'The verdict order itself is testable (direct injection at function level): an all-0 column hits at step 3; the tolerances take the same values as the constants table.'
     import numpy as np
     flux = [1e-14] * 40
     out = pre.errcol_verdict(flux, [0.0] * 40)
     assert out['verdict'] == 'all_zero'
     out = pre.errcol_verdict(flux, [1e-15] * 40)
     assert out['verdict'] == 'constant'
-    # 半 NaN + 负值（构造直入，不经读侧的 V-9 σ>0 闸）
+    # Half NaN + negative values (constructed and injected directly, not going through the read-side V-9 σ>0 gate)
     out = pre.errcol_verdict(flux, [None] * 20 + [-1e-15] + [1e-15] * 19)
     assert out['verdict'] == 'negative'
-    # median(|F|) = 0（半数零流量）⇒ 第 5 步不命中、直接落 ok（不得假判退化；
-    # σ 离散使第 4 步也不命中）
+    # median(|F|) = 0 (half the fluxes zero) ⇒ step 5 does not hit and it lands directly on ok (must not be falsely judged degenerate;
+    # the σ scatter keeps step 4 from hitting too)
     flux_half0 = [0.0] * 20 + [1e-14 * (1.0 + 0.01 * i) for i in range(20)]
     ferr_var = [1e-15 * (1.0 + 0.5 * math.sin(i * 1.3)) for i in range(40)]
     out = pre.errcol_verdict(flux_half0, ferr_var)
     assert out['verdict'] == 'ok'
-    # 无列 ⇒ ok（F-110⑤：代理本来就是默认通路）
+    # No column ⇒ ok (F-110⑤: the proxy is the default path to begin with)
     assert pre.errcol_verdict(flux, None) == {'verdict': 'ok', 'n_err': 0,
                                               'ca21': False}
     assert C_ERRCOL_REL_SPREAD_TOL == 1e-3
 
 
 def test_t78_3_as_provided_rejected_when_verdict_ok(client):
-    """Q-33：仅当判非 ok 才允许 as_provided；verdict=ok 时 ⇒ E-14。"""
+    'Q-33: as_provided is allowed only when the verdict is not ok; when verdict=ok ⇒ E-14.'
     r = client.post('/api/specphot/photometry',
                     json=_body(preprocess={'errcol_choice': 'as_provided'}))
     assert r.status_code == 400 and _json(r)['reason'] == 'errcol_choice'
@@ -287,12 +263,10 @@ def test_t78_3_errcol_choice_closed_set(client):
         assert r.status_code == 400 and _json(r)['reason'] == 'bad_enum', bad
 
 
-# ═══ Q-33：preprocess{} 形态校验 + 期次闸 ═════════════════════════════════
+# Q-33: preprocess{} shape validation + the phase gate
 
 def test_q33_factor_closed_set_then_phase_gate(client):
-    """P2 切片 2c 起合束算术落地（F-108）：factor=2 放行（原 E-13 期次闸拆除）；
-    闭集外的 5 仍 E-14 rebin_factor。factor>1 的数值正确性由
-    test_l1_specphot_preprocess_p2.py / test_l2_specphot_p2c.py 承载。"""
+    'From P2 slice 2c the coaddition arithmetic lands (F-108): factor=2 is admitted (the original E-13 phase gate removed); 5 outside the closed set is still E-14 rebin_factor. The numeric correctness of factor>1 is carried by test_l1_specphot_preprocess_p2.py / test_l2_specphot_p2c.py.'
     r = client.post('/api/specphot/photometry',
                     json=_body(preprocess={'factor': 5}))
     assert r.status_code == 400 and _json(r)['reason'] == 'rebin_factor'
@@ -318,9 +292,7 @@ def test_q33_ranges_shape_and_limit(client):
 
 
 def test_q33_smooth_shape_and_phase_gate(client):
-    """P2 切片 2c 起平滑放行（F-109）：越界 8 仍 E-14；布尔 true 不在 Q-33 闭集
-    {false} ∪ [1, 7] 内 ⇒ E-14（原 E-13 期次闸拆除；开启值只做形态校验，
-    服务端不消费，响应逐字节同）。"""
+    'From P2 slice 2c smoothing is admitted (F-109): out-of-range 8 is still E-14; the boolean true is not in the Q-33 closed set {false} ∪ [1, 7] ⇒ E-14 (the original E-13 phase gate removed; the on value only gets shape validation, is not consumed by the server, and the response is byte-identical).'
     r = client.post('/api/specphot/photometry',
                     json=_body(preprocess={'smooth': 8}))
     assert r.status_code == 400 and _json(r)['reason'] == 'bad_enum'
@@ -331,28 +303,26 @@ def test_q33_smooth_shape_and_phase_gate(client):
                     json=_body(preprocess={'smooth': 3}))
     assert r.status_code == 200, _json(r)
     d = _json(r)
-    assert d['preprocess']['smooth_px'] == 0          # 服务端不消费（实现登记）
-    assert d['preprocess']['identity'] is True        # 平滑不改数值（F-109⑤）
+    assert d['preprocess']['smooth_px'] == 0          # Not consumed by the server (implementation registration)
+    assert d['preprocess']['identity'] is True        # Smoothing changes no values (F-109⑤)
 
 
-# ═══ W-36：掩膜归并（U-13/U-50 同数组、自动表默认剔除） ═══════════════════
+# W-36: mask merging (U-13/U-50 the same array, automatic-table default removal)
 
 def test_w36_user_mask_counts_pixels_once(client):
-    """U-50 手输（preprocess.ranges）与 U-13 框选（body.mask）同一段 ⇒
-    布尔并集后 n_masked_pixels 不翻倍（F-107①③）。"""
-    seg = [4040.0, 4050.0]                       # λ 步 2.5 ⇒ i=16..20，恰 5 像素
+    'A segment entered by hand in U-50 (preprocess.ranges) and box-selected in U-13 (body.mask) ⇒ after the boolean union n_masked_pixels does not double (F-107①③).'
+    seg = [4040.0, 4050.0]                       # λ step 2.5 ⇒ i=16..20, exactly 5 pixels
     d1 = _post(client, _body(mask=[seg]))
     d2 = _post(client, _body(mask=[seg], preprocess={'ranges': [seg]}))
     assert d1['preprocess']['n_masked_pixels'] == 5
-    assert d2['preprocess']['n_masked_pixels'] == 5       # 不翻倍
+    assert d2['preprocess']['n_masked_pixels'] == 5       # not doubled
     assert d1['mask_hash'] == d2['mask_hash']
 
 
 def test_w36_auto_tables_enter_mask_and_hash(client):
-    """F-72①②/ F-107①：自动表覆盖区默认剔除并入掩膜（用户未动作 ⇒ 用户段
-    为空而 mask_ranges 含表段；mask_hash 与 preprocess_hash 随之改变）。"""
+    'F-72①②/ F-107①: automatic-table coverage regions are removed by default and merged into the mask (with no user action ⇒ the user segments are empty while mask_ranges contains the table segments; mask_hash and preprocess_hash change accordingly).'
     clean = _post(client, _body())
-    lams = [6800.0 + 2.5 * i for i in range(40)]          # 撞 O₂ B 带 6867–6884
+    lams = [6800.0 + 2.5 * i for i in range(40)]          # Hitting the O₂ B band 6867–6884
     curve = {'band': 'p1b-r', 'lam_aa': [6790.0, 6840.0, 6900.0],
              't': [0.0, 1.0, 0.0], 'curve_kind': 'transmission'}
     d = _post(client, _body_lam(lams, curve=curve))
@@ -367,8 +337,7 @@ def test_w36_auto_tables_enter_mask_and_hash(client):
 
 
 def test_w36_user_mask_changes_hash_and_band_counts(client):
-    """用户掩膜 ⇒ mask_hash/preprocess_hash 变、行级 n_masked_pixels 如实回显
-    （F-107④：第三方能从导出头重建参与积分的像素集）。"""
+    'User mask ⇒ mask_hash/preprocess_hash change and the row-level n_masked_pixels is echoed truthfully (F-107④: a third party can rebuild the pixel set that entered the integration from the export header).'
     d = _post(client, _body(mask=[[4040.0, 4050.0]]))
     pp = d['preprocess']
     assert pp['n_masked_pixels'] == 5
@@ -377,11 +346,10 @@ def test_w36_user_mask_changes_hash_and_band_counts(client):
     assert pp['identity'] is False
 
 
-# ═══ T-79①③：稳健损失禁用扫描 + 离群点只标记 ════════════════════════════
+# T-79①③: the robust-loss disabled scan + outliers only flagged
 
 def test_t79_1_static_scan_no_loss_or_f_scale():
-    """backend/specphot 全部源码：least_squares 调用无 loss=/f_scale 关键字
-    （AST 判据，F-111①；唯一合法形态 = F-91① 白名单关键字）。"""
+    'All backend/specphot source: least_squares calls carry no loss=/f_scale keywords (AST criterion, F-111①; the only legal form = the F-91① allowlist keywords).'
     root = os.path.join(_REPO_ROOT, 'backend', 'specphot')
     hits = []
     for fn in sorted(os.listdir(root)):
@@ -404,9 +372,7 @@ def test_t79_1_static_scan_no_loss_or_f_scale():
 
 
 def test_t79_3_outliers_flagged_not_removed(client):
-    """+100σ 尖峰（400 点，占比 < C_CLIP_MAX_FRAC）⇒ n_outlier_flagged ≥ 1，
-    但 n_masked_pixels=0、用户段为空、掩膜不被自动改变（T-79③）；
-    候选段随 CA-10/outlier_flagged 回显（F-111② "摆在告警区"，U-52 的载体）。"""
+    'A +100σ spike (400 points, fraction < C_CLIP_MAX_FRAC) ⇒ n_outlier_flagged ≥ 1, but n_masked_pixels=0, the user segments are empty, and the mask is not changed automatically (T-79③); the candidate segments are echoed with CA-10/outlier_flagged (F-111② "placed in the warning area", the carrier of U-52).'
     n = 400
     lams = [4000.0 + 2.5 * i for i in range(n)]
     flux = [F0 * (1.0 + 0.3 * math.sin(i * 0.17)) for i in range(n)]
@@ -415,7 +381,7 @@ def test_t79_3_outliers_flagged_not_removed(client):
              't': [0.0, 1.0, 0.0], 'curve_kind': 'transmission'}
     d = _post(client, _body_lam(lams, flux=flux, curve=curve))
     assert d['preprocess']['n_outlier_flagged'] >= 1
-    assert d['preprocess']['n_outlier_flagged'] * 20 <= n    # ≤ 5% ⇒ 按钮在
+    assert d['preprocess']['n_outlier_flagged'] * 20 <= n    # ≤ 5% ⇒ the button is present
     assert d['preprocess']['n_masked_pixels'] == 0
     assert d['preprocess']['mask_ranges'] == []
     assert d['preprocess']['identity'] is True
@@ -425,8 +391,7 @@ def test_t79_3_outliers_flagged_not_removed(client):
 
 
 def test_t79_3_outlier_over_frac_no_button_ca47_4(client):
-    """候选占比 > C_CLIP_MAX_FRAC ⇒ CA-47④（不提供剔除按钮、无 segments）。
-    40 点谱上一支 +100σ 尖峰在二阶差分域占 ≥3 像素（>5%）⇒ 必然超阈。"""
+    'Candidate fraction > C_CLIP_MAX_FRAC ⇒ CA-47④ (no removal button offered, no segments). On a 40-point spectrum one +100σ spike occupies ≥3 pixels in the second-difference domain (>5%) ⇒ it necessarily exceeds the threshold.'
     flux = _flux40()
     flux[20] = flux[20] + 100.0 * 1e-14
     d = _post(client, _body(flux=flux))
@@ -438,11 +403,10 @@ def test_t79_3_outlier_over_frac_no_button_ca47_4(client):
                    for w in d['warnings'])
 
 
-# ═══ P1b 结构位与 V-22 读侧落位 ═══════════════════════════════════════════
+# P1b structural slot and the V-22 read-side placement
 
 def test_preprocessed_spectrum_structure_p1b():
-    """F-106④ 的 P1b 字段集：display_smoothed 是 P2 结构位（构造即 None，
-    T-77① 的 AST 扫描域内只以写入位置出现在 preprocess.py）。"""
+    'The P1b field set of F-106④: display_smoothed is a P2 structural slot (None on construction; within the AST scan domain of T-77① it appears in preprocess.py only as a write location).'
     import dataclasses
     names = {f.name for f in dataclasses.fields(pre.PreprocessedSpectrum)}
     assert {'lam_aa', 'flux', 'flux_err', 'mask_bool', 'factor', 'fit_array',
@@ -456,7 +420,7 @@ def test_preprocessed_spectrum_structure_p1b():
 
 
 def test_v22_parse_response_carries_errcol_verdict(client):
-    """V-22/W-37：上传解析即回显 errcol_verdict ⇒ U-53 两选一在算之前给出。"""
+    'V-22/W-37: upload parsing echoes errcol_verdict immediately ⇒ the U-53 either-or choice is given before computing.'
     text = ('# wavelength_unit: angstrom\n'
             + '\n'.join(f'{4000 + i * 10} 1e-15 0' for i in range(12)))
     r = client.post('/api/specphot/parse', json={'text': text})
@@ -469,15 +433,14 @@ def test_v22_parse_response_carries_errcol_verdict(client):
 
 
 def test_v9_dup_lambda_sigma_zero_column_preserved():
-    """reader 级直测（P1b 复审登记项）：重复 λ 组内 σ≤0 的列值保留进 ferr
-    （不参与逆方差权重，但 all_zero/negative 判定域可见），不再被抹成"无列"。"""
+    'Reader-level direct test (a P1b re-review registration item): column values with σ≤0 inside a duplicated-λ group are kept into ferr (they do not enter the inverse-variance weights but are visible in the all_zero/negative verdict domain) and are no longer erased into "no column".'
     from specphot.reader import load_upload_text
     text = ('# wavelength_unit: angstrom\n'
-            '4000 1.2e-15 0\n'          # 重复 λ 组首行，σ=0 ⇒ 走保留支（组内取首行原值）
+            '4000 1.2e-15 0\n'          # First row of a duplicated-λ group, σ=0 ⇒ the keep branch is taken (the first row's original value within the group)
             '4000 1e-15 1e-16\n'
             + '\n'.join(f'{4010 + i * 10} 1e-15 1e-16' for i in range(11)))
     ls = load_upload_text(text)
     ferr = ls['flux_err']
     assert ferr is not None and any(v is not None and float(v) == 0.0 for v in ferr), \
-        'σ=0 的列值被读侧抹掉 ⇒ all_zero 判定域不可达（T-78②③ 失效）'
+        'Column values with σ=0 erased by the read side ⇒ the all_zero verdict domain is unreachable (T-78②③ broken)'
     assert ls['meta']['u_fluxes'] or ls['spec_hash']

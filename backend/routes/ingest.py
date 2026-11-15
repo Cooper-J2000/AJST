@@ -1,13 +1,4 @@
-"""
-STDWeb → AJST 测光数据接入 API（ingest）
-
-GET  /api/ingest/resolve     — 解析目标源（名称/别名精确 + 坐标锥形，只查不建）
-POST /api/ingest/photometry  — 上传测光点（鉴权→解析源→映射→去重→单事务入库→消光重算）
-
-鉴权：与现有会话认证并存，本模块只认 `Authorization: Bearer <AJST_INGEST_TOKEN>`。
-设计目标：与 STDpipe/STDweb 测光流水线无缝衔接（STDweb 侧配置上传端点即可），
-也可由智能体按本文件中的接口约定辅助完成对接。
-"""
+'STDWeb → AJST photometry ingest API. GET /api/ingest/resolve — resolve the target source (name/alias exact + coordinate cone, query only, never create). POST /api/ingest/photometry — upload photometric points (auth → resolve source → map → dedupe → single-transaction ingest → extinction recompute). Auth: coexists with the existing session authentication; this module only accepts `Authorization: Bearer <AJST_INGEST_TOKEN>`. Design goal: seamless connection with the STDpipe/STDweb photometry pipeline (configuring the upload endpoint on the STDweb side suffices); agents may also assist the integration following the interface conventions in this file.'
 import hmac
 import math
 from datetime import datetime
@@ -24,15 +15,14 @@ ingest_bp = Blueprint('ingest', __name__)
 
 
 def ang_dist(ra1, dec1, ra2, dec2):
-    """角距离（度，小角近似）"""
+    'Angular distance (degrees, small-angle approximation)'
     d = math.radians((dec1 + dec2) / 2)
     return math.hypot((ra1 - ra2) * math.cos(d), dec1 - dec2)
 
 
-# ─── Bearer token 鉴权 ───
+# Bearer token authentication
 def require_ingest_token(f):
-    """ingest 接口专用：Bearer token 常量时间比较。
-    未配置 AJST_INGEST_TOKEN → 503；token 缺失/不符 → 401。"""
+    'ingest-specific: constant-time Bearer token comparison. AJST_INGEST_TOKEN unconfigured → 503; token missing/mismatched → 401.'
     @wraps(f)
     def decorated(*args, **kwargs):
         token = current_app.config.get('AJST_INGEST_TOKEN')
@@ -47,9 +37,9 @@ def require_ingest_token(f):
     return decorated
 
 
-# ─── 源匹配助手 ───
+# Source-matching helpers
 def _name_match(t, name):
-    """名称精确匹配 id 或 aliases（大小写不敏感）"""
+    'Exact name match against id or aliases (case-insensitive)'
     n = name.strip().lower()
     if not n:
         return False
@@ -59,21 +49,21 @@ def _name_match(t, name):
 
 
 def _distance_arcsec(ra, dec, t):
-    """与源坐标的角距（角秒），任一侧缺坐标 → None"""
+    "Angular distance to the source's coordinates (arcsec); None when either side lacks coordinates"
     if ra is None or dec is None or t.ra is None or t.dec is None:
         return None
     return ang_dist(ra, dec, t.ra, t.dec) * 3600.0
 
 
 def _find_by_name(sess, name):
-    # TODO(增长点): 全表载入逐行匹配在源数量上万后应下推到 SQL
-    # （id ILIKE + aliases JSONB 查询）；当前规模（数百源）可接受
+    # TODO(growth point): whole-table load with per-row matching should be pushed down to SQL once sources exceed ten thousand
+    # (id ILIKE + aliases JSONB queries); acceptable at the current scale (hundreds of sources)
     return [t for t in sess.query(Transient).all() if _name_match(t, name)]
 
 
 def _cone_search(sess, ra, dec, radius_arcsec):
-    """坐标锥形检索（small-angle 近似，复用 ang_dist），返回 [(transient, dist_arcsec)] 按距离升序"""
-    # TODO(增长点): 同上，源数量大后应先在 SQL 做经纬度框选再精算角距
+    'Coordinate cone search (small-angle approximation, reuses ang_dist), returns [(transient, dist_arcsec)] ascending by distance'
+    # TODO(growth point): ditto, once sources are many, do an SQL-side lat/lon box prefilter before the precise angular-distance computation
     hits = []
     for t in sess.query(Transient).all():
         d = _distance_arcsec(ra, dec, t)
@@ -97,7 +87,7 @@ def _candidate_dict(t, dist_arcsec=None):
 @ingest_bp.route('/resolve', methods=['GET'])
 @require_ingest_token
 def resolve():
-    """解析目标源：name/别名精确匹配 + ra,dec,radius 锥形检索。只查不建。"""
+    'Resolve the target source: name/alias exact match + ra,dec,radius cone search. Query only, never create.'
     name = request.args.get('name', '').strip()
     try:
         ra = float(request.args.get('ra')) if request.args.get('ra') not in (None, '') else None
@@ -132,10 +122,9 @@ def resolve():
         sess.close()
 
 
-# ─── band 宽松归一化 ───
+# Lenient band normalization
 def _normalize_band(band, known_ids):
-    """小写归一化 → 查 filters 表 → 常见变体（去 uvot-/gaia:: 前缀、大小写不敏感匹配）。
-    返回 (最终 band, warning 或 None)；查不到照收，仅给 warning 不阻断。"""
+    'Lowercase normalization → query the filters table → common variants (strip uvot-/gaia:: prefixes, case-insensitive match). Returns (final band, warning or None); unmatched names are accepted as-is with only a warning, not blocking.'
     b = str(band).strip().lower()
     if not b:
         return b, None
@@ -152,22 +141,22 @@ def _normalize_band(band, known_ids):
     return b, f"band '{b}' not in filters table"
 
 
-# ─── 点级去重（容差沿用 grbsn_photometry_import.py:72-79 标准，按设计文档 §6 决策 4） ───
+# Point-level dedup (tolerance follows grbsn_photometry_import.py:72-79's standard, per design doc §6 decision 4)
 def _is_duplicate(bucket, t_sec, mag, upperlimit):
-    """bucket: [(time, mag, upperlimit)]。上限点只比时间。"""
+    'bucket: [(time, mag, upperlimit)]. Upper-limit points compare by time only.'
     tol_t = max(10.0, 1e-4 * abs(t_sec))
     for (t0, m0, ul0) in bucket:
         if abs(t0 - t_sec) >= tol_t:
             continue
         if upperlimit:
-            return True                      # 上限点只比时间
+            return True                      # Upper-limit points compare by time only
         if not ul0 and m0 is not None and abs(m0 - mag) < 0.03:
             return True
     return False
 
 
 def _parse_t0(value):
-    """ISO 字符串 → naive UTC datetime；非法返回 None"""
+    'ISO string → naive UTC datetime; returns None when invalid'
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -190,7 +179,7 @@ def photometry():
 
     sess = get_session()
     try:
-        # ── 1. 解析 transient ──
+        # 1. Resolve the transient
         transient = None
         resolved_dist = None
         tid = (body.get('transient_id') or '').strip() if body.get('transient_id') else ''
@@ -205,7 +194,7 @@ def photometry():
                 return {'error': 'transient_id or ra,dec required'}, 400
             radius = float(body.get('resolve_radius', 5.0))
             hits = _cone_search(sess, float(ra), float(dec), radius)
-            if hits:  # 命中多个 → 取最近者（_cone_search 已按距离升序）
+            if hits:  # Multiple hits → take the nearest (_cone_search already sorts ascending by distance)
                 transient, resolved_dist = hits[0]
 
         created_transient = False
@@ -229,20 +218,20 @@ def photometry():
                                   t0=t0, aliases=list(nt.get('aliases') or []),
                                   extra_data=extra)
             sess.add(transient)
-            extinction.refresh_ebv(transient)   # 坐标建立 → 计算 E(B-V) 缓存
+            extinction.refresh_ebv(transient)   # Coordinates created → compute the E(B-V) cache
             sess.flush()
             created_transient = True
 
-        # ── 2. t0 检查（不做隐式猜测） ──
+        # 2. The t0 check (no implicit guessing)
         if transient.t0 is None:
             sess.rollback()
             return {'error': 'transient has no t0, cannot convert MJD'}, 422
         from astropy.time import Time
         t0_mjd = Time(transient.t0).mjd
 
-        # ── 3. 逐点处理（单事务，任一点校验失败整批回滚） ──
+        # 3. Process point by point (a single transaction; any point's validation failure rolls back the whole batch)
         known_ids = {r[0] for r in sess.query(FilterDef.id).all()}
-        # 已有点去重桶：band -> [(time, mag, upperlimit)]
+        # The dedup buckets of existing points: band -> [(time, mag, upperlimit)]
         buckets = {}
         for lc in sess.query(Lightcurve).filter(
                 Lightcurve.transient_id == transient.id).all():
@@ -285,7 +274,7 @@ def photometry():
                 sess.rollback()
                 return {'error': f'points[{i}]: mag/limiting_mag invalid'}, 400
 
-            # 点级去重：同 (transient_id, band) 桶内
+            # Point-level dedup: within the same (transient_id, band) bucket
             bucket = buckets.setdefault(band, [])
             if _is_duplicate(bucket, t_sec, value, upperlimit):
                 skipped += 1
@@ -294,7 +283,7 @@ def photometry():
             lc = Lightcurve(transient_id=transient.id)
             fields = {
                 'time': t_sec,
-                'mjd': mjd,              # MJD 为权威时间，time 为其相对 T0 的缓存
+                'mjd': mjd,              # MJD is the authoritative time and time its T0-relative cache
                 'time_unit': 's',
                 'band': band,
                 'flux_density': value,
@@ -309,13 +298,13 @@ def photometry():
                 if p.get(f):
                     fields[f] = p[f]
             _apply_lc_fields(lc, fields)
-            lc.source = str(body.get('source') or 'ingest-api')  # 数据来源：ingest 渠道
+            lc.source = str(body.get('source') or 'ingest-api')  # The data source: the ingest channel
             sess.add(lc)
             sess.flush()
             bucket.append((t_sec, value, upperlimit))
             inserted.append(lc)
 
-        # ── 4. 消光重算（异常仅记 warning，不回滚入库） ──
+        # 4. Extinction recompute (exceptions only log a warning, never rolling back the ingestion)
         for lc in inserted:
             try:
                 extinction.recompute_point(sess, lc)

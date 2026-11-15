@@ -2,204 +2,305 @@
   "version": 1,
   "params": {
     "ep_rest": {
-      "label": "静止系峰值能量",
+      "label": "rest-frame peak energy",
       "unit": "keV",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind", "liang2023", "wang2022", "minaev2020", "fermi_gbm", "swift_bat", "batse"]
+      "priority": [
+        "konus_wind",
+        "liang2023",
+        "wang2022",
+        "minaev2020",
+        "fermi_gbm",
+        "swift_bat",
+        "batse"
+      ]
     },
     "eiso": {
-      "label": "各向同性释放能量",
+      "label": "isotropic-equivalent released energy",
       "unit": "erg",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind", "liang2023", "wang2022", "minaev2020", "fermi_lat", "heasarc_grbcat"]
+      "priority": [
+        "konus_wind",
+        "liang2023",
+        "wang2022",
+        "minaev2020",
+        "fermi_lat",
+        "heasarc_grbcat"
+      ]
     },
     "lp_iso": {
-      "label": "各向同性峰值光度",
+      "label": "isotropic-equivalent peak luminosity",
       "unit": "erg/s",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind", "liang2023", "guidorzi2025"]
+      "priority": [
+        "konus_wind",
+        "liang2023",
+        "guidorzi2025"
+      ]
     },
     "tlag_rest": {
-      "label": "静止系谱延迟",
+      "label": "rest-frame spectral lag",
       "unit": "s",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind"]
+      "priority": [
+        "konus_wind"
+      ]
     },
     "variability": {
-      "label": "变异性",
+      "label": "variability",
       "unit": "",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["guidorzi2025"]
+      "priority": [
+        "guidorzi2025"
+      ]
     },
     "e_gamma": {
-      "label": "准直修正能量",
+      "label": "collimation-corrected energy",
       "unit": "erg",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind"]
+      "priority": [
+        "konus_wind"
+      ]
     },
     "t90_rest": {
-      "label": "静止系 T90",
+      "label": "rest-frame T90",
       "unit": "s",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["fermi_gbm", "swift_bat", "liang2023", "konus_wind", "batse", "minaev2020"]
+      "priority": [
+        "fermi_gbm",
+        "swift_bat",
+        "liang2023",
+        "konus_wind",
+        "batse",
+        "minaev2020"
+      ]
     },
     "t90_obs": {
-      "label": "观测系 T90",
+      "label": "observer-frame T90",
       "unit": "s",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["fermi_gbm", "swift_bat", "swift_grb", "liang2023", "batse", "agile_mcal", "uvot_grb", "heasarc_grbcat"]
+      "priority": [
+        "fermi_gbm",
+        "swift_bat",
+        "swift_grb",
+        "liang2023",
+        "batse",
+        "agile_mcal",
+        "uvot_grb",
+        "heasarc_grbcat"
+      ]
     },
     "epeak_obs": {
-      "label": "观测系峰值能量",
+      "label": "observer-frame peak energy",
       "unit": "keV",
       "log": true,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["konus_wind", "fermi_gbm", "liang2023", "swift_grb", "batse", "agile_mcal", "swift_bat"]
+      "priority": [
+        "konus_wind",
+        "fermi_gbm",
+        "liang2023",
+        "swift_grb",
+        "batse",
+        "agile_mcal",
+        "swift_bat"
+      ]
     },
     "alpha": {
-      "label": "低能谱指数",
+      "label": "low-energy spectral index",
       "unit": "",
       "log": false,
       "type": "number",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "priority": ["liang2023", "fermi_gbm", "swift_bat", "batse"]
+      "priority": [
+        "liang2023",
+        "fermi_gbm",
+        "swift_bat",
+        "batse"
+      ]
     },
     "spec_class": {
-      "label": "谱型分类",
+      "label": "spectral type classification",
       "unit": "",
       "log": false,
       "type": "string",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "note": "仅 liang2023 提供，无优先级列表"
+      "note": "Provided by liang2023 only; no priority list"
     },
     "grb_type": {
-      "label": "GRB 类型",
+      "label": "GRB type",
       "unit": "",
       "log": false,
       "type": "string",
-      "domains": ["grb"],
+      "domains": [
+        "grb"
+      ],
       "status": "active",
-      "note": "I 型（短暴/并合）/ II 型（长暴/坍缩星）"
+      "note": "Type I (short burst/merger) / Type II (long burst/collapsar)"
     },
     "dm15_b": {
       "label": "Δm15(B)",
       "unit": "mag",
       "log": false,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "active",
-      "note": "由 backend/tools/derive_lc_params.py 从本库光变计算（P3）"
+      "note": "Computed from this catalog's light curves by backend/tools/derive_lc_params.py (P3)"
     },
     "m_b_peak": {
-      "label": "B 波段峰值星等",
+      "label": "B-band peak magnitude",
       "unit": "mag",
       "log": false,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "active",
-      "note": "绝对星等口径 M_B（含距离模数与消光改正）；phillips/tripp/stretch 的文献截距以此口径成立；由 backend/tools/derive_lc_params.py 从本库光变计算（P3）"
+      "note": "Absolute-magnitude convention M_B (including distance modulus and extinction correction); the literature intercepts of phillips/tripp/stretch hold under this convention; computed from this catalog's light curves by backend/tools/derive_lc_params.py (P3)"
     },
     "color_bv": {
-      "label": "B−V 颜色",
+      "label": "B−V color",
       "unit": "mag",
       "log": false,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "active",
-      "note": "由 backend/tools/derive_lc_params.py 从本库光变计算（P3）"
+      "note": "Computed from this catalog's light curves by backend/tools/derive_lc_params.py (P3)"
     },
     "stretch_s": {
-      "label": "拉伸因子 s",
+      "label": "stretch factor s",
       "unit": "",
       "log": false,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "reserved"
     },
     "l_peak_bol": {
-      "label": "峰值热光度",
+      "label": "peak bolometric luminosity",
       "unit": "erg/s",
       "log": true,
       "type": "number",
-      "domains": ["sn", "tde"],
+      "domains": [
+        "sn",
+        "tde"
+      ],
       "status": "reserved"
     },
     "m_ni": {
-      "label": "镍质量",
+      "label": "nickel mass",
       "unit": "Msun",
       "log": true,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "reserved"
     },
     "v_feii": {
-      "label": "Fe II 线速度",
+      "label": "Fe II line velocity",
       "unit": "km/s",
       "log": true,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "reserved"
     },
     "vp_av_corr": {
-      "label": "消光改正平台 V 星等",
+      "label": "extinction-corrected plateau V magnitude",
       "unit": "mag",
       "log": false,
       "type": "number",
-      "domains": ["sn"],
+      "domains": [
+        "sn"
+      ],
       "status": "reserved",
-      "note": "平台期绝对 V 星等 M_V = V_P − A_V − DM，DM = 5log(cz) − 5log(H0) + 25（H0=55，与 Hamuy & Pinto 2002 定标口径一致）；II-P SCM 用，relations.json 的 scm_iip 文献截距 6.47 以此口径成立"
+      "note": "Plateau-phase absolute V magnitude M_V = V_P − A_V − DM, DM = 5log(cz) − 5log(H0) + 25 (H0=55, consistent with the calibration convention of Hamuy & Pinto 2002); used for II-P SCM; the scm_iip literature intercept 6.47 in relations.json holds under this convention"
     },
     "delta_l40": {
       "label": "ΔL40",
       "unit": "dex",
       "log": false,
       "type": "number",
-      "domains": ["tde"],
+      "domains": [
+        "tde"
+      ],
       "status": "active",
-      "note": "由 backend/tools/derive_lc_params.py 从本库光变计算（P3）"
+      "note": "Computed from this catalog's light curves by backend/tools/derive_lc_params.py (P3)"
     },
     "m_bh": {
-      "label": "黑洞质量",
+      "label": "black hole mass",
       "unit": "Msun",
       "log": true,
       "type": "number",
-      "domains": ["tde"],
+      "domains": [
+        "tde"
+      ],
       "status": "reserved"
     },
     "t_fb_min": {
-      "label": "最小回落时标",
+      "label": "minimum fallback timescale",
       "unit": "d",
       "log": true,
       "type": "number",
-      "domains": ["tde"],
+      "domains": [
+        "tde"
+      ],
       "status": "reserved"
     }
   }

@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
-"""一次性迁移（幂等，可重复运行）：
-
-1. lightcurves.mjd：由 time（相对 T0 秒数）+ transients.t0 计算回填
-   （MJD = T0_MJD + time/86400；无 T0 的源 MJD 留空 NULL）。
-2. tags 索引表：把 transients 表现役的主 tag / 副 tag 全部登记进去
-   （已存在的不动，新登记的文字说明留空待补）。
-
-前提：后端服务已重启过一次（init_db 已补出 mjd / tags.kind 等新列）。
-用法（仓库根）：
-    python3 scripts/migrate_lc_mjd.py
-"""
+'One-shot migration (idempotent, safely re-runnable): 1. lightcurves.mjd: computed and backfilled from time (seconds relative to T0) + transients.t0 (MJD = T0_MJD + time/86400; sources without T0 leave MJD NULL). 2. tags index table: register all active primary/secondary tags of the transients table (existing ones untouched; newly registered entries get an empty description to be filled). Prerequisite: the backend service has been restarted once (init_db has added the new columns such as mjd / tags.kind). Usage (repository root): python3 scripts/migrate_lc_mjd.py'
 import os
 import sys
 
-# 允许从仓库根直接运行：向上找到含 backend/ 的目录
+# Allowed to run from the repository root: walk up to the directory containing backend/
 d = os.path.abspath(os.path.dirname(__file__))
 while d != os.path.dirname(d) and not os.path.isdir(os.path.join(d, 'backend')):
     d = os.path.dirname(d)
@@ -27,8 +17,8 @@ from etl import register_used_tags, ensure_default_tags  # noqa: E402
 def main():
     sess = app.get_session()
     try:
-        # ── 1. 回填 lightcurves.mjd（MJD = T0_MJD + time/86400） ──
-        # MJD 0 = 1858-11-17 00:00:00 UTC；EXTRACT(EPOCH FROM 间隔) 得秒数
+        # 1. Backfill lightcurves.mjd (MJD = T0_MJD + time/86400)
+        # MJD 0 = 1858-11-17 00:00:00 UTC; EXTRACT(EPOCH FROM the interval) gives seconds
         r = sess.execute(text(
             "UPDATE lightcurves lc SET mjd = "
             " EXTRACT(EPOCH FROM (t.t0 - TIMESTAMP '1858-11-17 00:00:00')) / 86400.0"
@@ -38,19 +28,19 @@ def main():
             "   AND lc.mjd IS NULL"
         ))
         sess.commit()
-        print(f'[OK] lightcurves.mjd 回填 {r.rowcount} 行')
+        print(f"[OK] lightcurves.mjd backfilled {r.rowcount} rows")
         n_null = sess.execute(text(
             "SELECT count(*) FROM lightcurves WHERE mjd IS NULL")).scalar()
         n_no_t0 = sess.execute(text(
             "SELECT count(*) FROM lightcurves lc JOIN transients t"
             " ON lc.transient_id = t.id WHERE t.t0 IS NULL")).scalar()
-        print(f'[INFO] mjd 仍为 NULL 的行: {n_null}（其中源无 T0 的行: {n_no_t0}）')
+        print(f"[INFO] Rows with mjd still NULL: {n_null} (of which rows whose source has no T0: {n_no_t0})")
 
-        # ── 2. 登记现役 tag 到索引表 ──
+        # 2. Register active tags into the index table
         ensure_default_tags(sess)
         register_used_tags(sess)
         n_tags = sess.execute(text('SELECT count(*) FROM tags')).scalar()
-        print(f'[OK] tags 索引表现有 {n_tags} 条（主/副 tag，含新登记的空描述条目）')
+        print(f"[OK] tags index table now has {n_tags} entries (primary/secondary tags, including newly registered empty-description entries)")
     finally:
         sess.close()
 

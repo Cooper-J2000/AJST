@@ -1,22 +1,4 @@
-"""L2: specphot **P3d 收口验收**——阻尼翼与吸收系统（02b §3.13 / §9 P3d 行 /
-F-98…F-105 / U-48 / §7.9 / T-69…T-74 / W-35）。
-
-交付形态（本期裁定，登记 docs/TECHNICAL.md）：前置 M-4（仪器 R）与 M-6（线表
-帧与 f 值）在库内均未满足 ⇒ 整族为可选族：代码就位 + U-48 三开关后闸——
-  - 三开关全关 ⇒ API-4 数值与既有键与 P3c 基线逐字节相同（T-72①；本族恒在场
-    的 absorber_systems/forest_stats/forest_stats_reasons + cross_link_gate 四键
-    属判据、不属比较域）。
-  - M-6 缺 ⇒ 识别/翼拟合一律闸门格（值键 null + 书面原因，F-98① 本模块不另立
-    Lyα 常量 ⇒ 静止系 Lyα 无输入源）；z 显式 ⇒ user_z 路由降级（§3.9.3.1
-    z_abs 行原文语义）；F-102 forest_stats 闭集空输出不依赖前置 ⇒ **真实现**。
-  - 数值路径用**测试内合成 fixture**（monkeypatch registry.M6_LINE_TABLE +
-    合成阻尼翼谱）驱动——fixture 是测试内合成，不是伪造库内线表。
-  - CA-45 的触发通路：族 A 连续谱 = "当前选定模型"（cont_a_override 供给或
-    本模块自拟合后冻结）；API-4 无 S2 模型供给 ⇒ 默认两族同源、CA-45 只能经
-    注入通路验收（本文件装配级测试），S2 集成后自然可达。
-
-测试只读（上传件不落盘、无 DB 写）；缓存逐例清理（ST-3）。
-"""
+'L2: specphot\'s **P3d closing acceptance** — damping wings and absorber systems (02b §3.13 / §9\'s P3d row / F-98…F-105 / U-48 / §7.9 / T-69…T-74 / W-35). The delivery form (this phase\'s ruling, registered in docs/TECHNICAL.md): the prerequisites M-4 (the instrument R) and M-6 (the line table\'s frames and f values) are both unmet in the catalog ⇒ the whole family is an optional family: the code in place + gated behind U-48\'s three switches — - All three switches off ⇒ API-4\'s numbers and existing keys are byte-identical to the P3c baseline (T-72①; this family\'s always-present absorber_systems/forest_stats/forest_stats_reasons + cross_link_gate four keys belong to the criteria, not the comparison domain). - M-6 missing ⇒ identification/wing fitting always emit gate cells (value keys null + a written reason; F-98① keeps no separate Lyα constant in this module ⇒ the rest-frame Lyα has no input source); z explicit ⇒ the user_z route\'s downgrade (§3.9.3.1\' z_abs row\'s original semantics); F-102\' forest_stats closed-set empty outputs depend on no prerequisite ⇒ **a real implementation**. - The numeric paths are driven by **in-test synthetic fixtures** (monkeypatching registry.M6_LINE_TABLE + synthetic damping-wing spectra) — the fixtures are in-test synthetics, never forged catalog line tables. - CA-45\' trigger pathway: family A\'s continuum = "the currently selected model" (supplied by cont_a_override or self-fitted then frozen by this module); API-4 has no S2 model supply ⇒ the two families are same-sourced by default and CA-45 can only be accepted via the injection pathway (this file\'s assembly-level tests), naturally reachable after S2 integration. Read-only tests (uploads never written to disk, no DB writes); the cache cleared per case (ST-3).'
 import json
 import math
 import os
@@ -42,8 +24,8 @@ FRONT_SPECPHOT = os.path.join(_REPO_ROOT, 'frontend', 'js', 'specphot')
 sys.path.insert(0, os.path.join(_REPO_ROOT, 'backend'))
 
 C0 = 1e-14
-LYA_VAC = 1215.67                 # 合成 fixture 的 Lyα 静止系真空波长（仅测试内；
-F_LYA = 0.4164                    #  生产代码不立此常量——F-98①）
+LYA_VAC = 1215.67                 # the Lyα rest-frame vacuum wavelength of the synthetic fixture (test-only;
+F_LYA = 0.4164                    # production code does not define this constant — F-98①)
 Z_SYS = 2.0
 C_KMS = 299792.458
 _FOREST_CLOSED = {'single_sightline', 'continuum_unknown',
@@ -84,12 +66,11 @@ def r_ok(d):
     return True
 
 
-# ─── 合成工装 ────────────────────────────────────────────────────────────────
+# the synthetic harness
 
 def _wing_spec(logn=20.3, z=Z_SYS, b=25.0, noise=3e-17, span_kms=2.4 * 3000.0,
                seed=11, forest_dips=0):
-    """合成阻尼翼谱：Lyα(1+z) 红侧翼 + 线性连续谱（覆盖到 +span_kms，
-    span≥2e4 时红侧森林判定区有数据）。forest_dips>0 ⇒ 注入窄凹陷（前景系）。"""
+    'a synthetic damped-wing spectrum: the red wing of Lyα(1+z) + a linear continuum (covering up to +span_kms; when span≥2e4 the red-side forest determination region has data). forest_dips>0 ⇒ narrow dips injected (foreground frame).'
     lam_a = LYA_VAC * (1.0 + z)
     lam = np.arange(lam_a * 0.999, lam_a * (1.0 + span_kms / C_KMS), 1.0)
     cont = C0 * (1.0 + 0.05 * (lam - lam[0]) / 1000.0)
@@ -116,8 +97,7 @@ def _m6_table():
 
 
 def _metal_wing_spec(logn=20.3, z=Z_SYS, depth=0.5, noise=3e-17, seed=13):
-    """翼 + 一条匹配 M-6 表的金属吸收线（CIV 1548 ⇒ λ_obs=1548.204·(1+z)），
-    供 metal_lines 路由与 metal_sat_check 的被链接线行。谱覆盖翼窗与金属线。"""
+    'the wing + one metal absorption line matching the M-6 table (CIV 1548 ⇒ λ_obs=1548.204·(1+z)), serving as the linked-line row for the metal_lines routing and metal_sat_check. The spectrum covers both the wing window and the metal line.'
     lam_a = LYA_VAC * (1.0 + z)
     lam = np.arange(lam_a * 0.999, 4790.0, 1.0)
     cont = C0 * (1.0 + 0.05 * (lam - lam[0]) / 1000.0)
@@ -142,11 +122,10 @@ def _line_body(spec, lam_rest, kind='absorption', **over):
     return body
 
 
-# ═══ T-69：翼拟合的三条纪律（F-99①②③）════════════════════════════════════
+# T-69: the three disciplines of wing fitting (F-99①②③)
 
 def test_t69_pinned_zb_and_profile_interval():
-    """① 自由参表不得出现 z/b（n_par=钉住后个数）；② Δχ²=1 剖面区间回收
-    真值（合成 logN=20.3、b=25 钉住）。"""
+    '① z/b must not appear in the free-parameter table (n_par = the count after pinning); ② the Δχ²=1 profile interval recovers the ground truth (synthetic logN=20.3, b=25 pinned).'
     spec = _wing_spec()
     lam = np.asarray(spec['lam_aa'])
     flux = np.asarray(spec['flux'])
@@ -159,25 +138,24 @@ def test_t69_pinned_zb_and_profile_interval():
     for fp in (wf['free_params_a'], wf['free_params_b']):
         assert all(p not in ('z', 'b', 'z_abs', 'b_kms') for p in fp)
         assert all('z' != p.lower() and p.lower() != 'b' for p in fp)
-    assert wf['n_par_a'] == 1 and wf['n_par_b'] == 3       # 钉住后的个数
+    assert wf['n_par_a'] == 1 and wf['n_par_b'] == 3       # the count after pinning
     assert wf['n_par_a'] + wf['n_par_b'] == 4
-    assert abs(wf['wing_logn'] - 20.3) < 0.05              # 真值回收
+    assert abs(wf['wing_logn'] - 20.3) < 0.05              # ground-truth recovery
     lo, hi = wf['wing_logn_err_lo'], wf['wing_logn_err_hi']
-    assert 0.0 < lo <= 0.5 and 0.0 < hi <= 0.5             # Δχ²=1 剖面端点在场
+    assert 0.0 < lo <= 0.5 and 0.0 < hi <= 0.5             # the Δχ²=1 profile endpoints present
     assert abs(wf['wing_logn_alt'] - 20.3) < 0.05
-    # ③ 回显的 wing_b_assumption_kms 与实际所用一致（调用给 25 ⇒ 拟合用 25）：
+    # ③ the echoed wing_b_assumption_kms matches what was actually used (the call passes 25 ⇒ the fit uses 25):
     res2 = _diag.absorber_ident_numeric(
         lam, flux, sigma, z_abs=Z_SYS, lambda_rest_lya_vac_aa=LYA_VAC,
         f_osc=F_LYA, b_kms=10.0)
     assert abs(res2['wing_fit']['wing_logn'] - 20.3) > abs(
-        wf['wing_logn'] - 20.3)    # b 换值 ⇒ 拟合确实消费了新 b（偏离真值更多）
+        wf['wing_logn'] - 20.3)    # changing b ⇒ the fit really consumed the new b (drifting further from the ground truth)
     assert res2['wing_fit']['wing_logn'] != wf['wing_logn'] or \
         res2['wing_fit']['wing_logn_err_hi'] != wf['wing_logn_err_hi']
 
 
 def test_t69_b_pin_three_routes():
-    """② b 钉住三路优先级（metal_cog > resolution_element >
-    engineering_default），b_source 词表逐字。"""
+    '② the three-way priority for pinning b (metal_cog > resolution_element > engineering_default), with b_source verbatim from the vocabulary.'
     b, src = _diag.b_pin(b_metal_cog=18.0, r_res=5000.0)
     assert src == 'metal_cog' and b == 18.0
     b, src = _diag.b_pin(r_res=5000.0)
@@ -187,8 +165,7 @@ def test_t69_b_pin_three_routes():
 
 
 def test_t69_reverse_injection_static_scan():
-    """④ 反向注入：把 z/b 放进自由参表的实现必须失败——源码级扫描：
-    自由参名单字面量只有 logN/连续谱系数；z_abs/b_kms 是 keyword-only 钉住入参。"""
+    '④ reverse injection: an implementation that puts z/b into the free-parameter table must fail — source-level scan: the free-parameter name-list literal has only logN/continuum coefficients; z_abs/b_kms are keyword-only pinned arguments.'
     with open(os.path.join(_REPO_ROOT, 'backend/specphot/diagnostics.py'),
               encoding='utf-8') as f:
         src = f.read()
@@ -200,12 +177,10 @@ def test_t69_reverse_injection_static_scan():
                                           1)[1].split('):', 1)[0]
 
 
-# ═══ T-70：三档分类的阈值闭合（F-98②③④）═══════════════════════════════════
+# T-70: threshold closure of the three-tier classification (F-98②③④)
 
 def test_t70_threshold_closure_half_open():
-    """档名只在 F-98③ 的三段半开区间翻转；sub-DLA 上界==C_ABS_CLASS_DLA
-    （无缝无重叠）；低于 LLS ⇒ 空值（禁 none/other 字符串）；
-    class_thresholds_dex 与 log10(C_ABS_CLASS_*) 逐项复算一致。"""
+    'tier names flip only within the three half-open intervals of F-98③; the sub-DLA upper bound == C_ABS_CLASS_DLA (seamless, no overlap); below LLS ⇒ empty (the strings none/other forbidden); class_thresholds_dex matches log10(C_ABS_CLASS_*) on item-by-item recomputation.'
     th = _diag.class_thresholds_dex()
     assert th == {'dla': math.log10(C_ABS_CLASS_DLA),
                   'sub_dla': math.log10(C_ABS_CLASS_SUBDLA),
@@ -222,8 +197,7 @@ def test_t70_threshold_closure_half_open():
 
 
 def test_t70_intervening_host_undetermined():
-    """④ 红侧无森林线 ⇒ host；有 ⇒ intervening；红侧覆盖不足 ⇒ undetermined
-    （写成 host 即失败）。"""
+    '④ no forest lines on the red side ⇒ host; some ⇒ intervening; insufficient red-side coverage ⇒ undetermined (writing host is a failure).'
     base = dict(z_abs=Z_SYS, lambda_rest_lya_vac_aa=LYA_VAC, f_osc=F_LYA,
                 b_kms=C_WING_B_KMS, do_fit=False)
     lam = np.asarray(_wing_spec(span_kms=21000.0)['lam_aa'])
@@ -239,12 +213,11 @@ def test_t70_intervening_host_undetermined():
     flux_s = np.asarray(_wing_spec(span_kms=2.2 * 3000.0)['flux'])
     sigma_s = np.asarray(_wing_spec(span_kms=2.2 * 3000.0)['flux_err'])
     r = _diag.absorber_ident_numeric(lam_s, flux_s, sigma_s, **base)
-    assert r['intervening_or_host'] == 'undetermined'   # 合法终值
+    assert r['intervening_or_host'] == 'undetermined'   # legal final values
 
 
 def test_t70_low_snr_no_extrapolation():
-    """wing_snr_res < C_WING_FIT_MIN_SNR ⇒ 不拟合：两族四端点全空值 + 书面
-    原因，不得出现外推值。"""
+    'wing_snr_res < C_WING_FIT_MIN_SNR ⇒ no fitting: all four endpoints of both families empty + a written reason; extrapolated values must not appear.'
     spec = _wing_spec(noise=1.5e-15)
     lam = np.asarray(spec['lam_aa'])
     r = _diag.absorber_ident_numeric(
@@ -256,11 +229,10 @@ def test_t70_low_snr_no_extrapolation():
     assert r['wing_fit'] is None and 'C_WING_FIT_MIN_SNR' in r['reason']
 
 
-# ═══ T-71：forest_stats 闭集空输出 + 「描述 ≠ 判据」（F-102/F-101①）═════════
+# T-71: the forest_stats closed-set empty output + "description ≠ criterion" (F-102/F-101①)
 
 def test_t71_forest_closed_set_both_r_states(client):
-    """① 任何输入下 forest_stats 恒 null 且 reasons 非空、⊆ 四值闭集；
-    r_source='none' ⇒ resolution_below_gate 在集内，R 给出 ⇒ 不在（②类不误伤）。"""
+    "① under any input forest_stats is always null with reasons non-empty and ⊆ the four-value closed set; r_source='none' ⇒ resolution_below_gate is in the set, an R given ⇒ it is not (class ② not caught by mistake)."
     _login(client)
     spec = _wing_spec(span_kms=21000.0)
     body = _line_body(spec, 1253.0,
@@ -280,8 +252,7 @@ def test_t71_forest_closed_set_both_r_states(client):
 
 
 def test_t71_forbidden_keys_and_fifth_reason(client):
-    """②③ 响应与前端源码里不存在 x_HI/xHI、lyc_transmission、flux_pdf/
-    power_spectrum/dN_dz；reasons 集合闭合（无第五值路径）。"""
+    '②③ x_HI/xHI, lyc_transmission, flux_pdf/power_spectrum/dN_dz do not exist in the response or the frontend source; the reasons set is closed (no fifth-value path).'
     _login(client)
     spec = _metal_wing_spec()
     body = _line_body(spec, 1548.204,
@@ -305,9 +276,7 @@ def test_t71_forbidden_keys_and_fifth_reason(client):
 
 
 def test_t71_document_sentinel_descriptions_not_gates():
-    """④ 文档级哨兵：仓内 specphot 源与 docs/TECHNICAL.md 不得把
-    "SNR∼50" 或 "R ∼ 45 000 / S/N ∼ 20–50" 这类样本描述当门槛陈述
-    （L-59②/L-58② 已在 01 §四登记为描述）。"""
+    '④ a documentation-level sentinel: the in-repo specphot sources and docs/TECHNICAL.md must not present sample descriptions like "SNR∼50" or "R ∼ 45 000 / S/N ∼ 20–50" as threshold statements (L-59②/L-58② were already registered as descriptions in 01 §4).'
     roots = [os.path.join(_REPO_ROOT, 'backend', 'specphot'),
              os.path.join(_REPO_ROOT, 'docs')]
     for root in roots:
@@ -320,12 +289,10 @@ def test_t71_document_sentinel_descriptions_not_gates():
                 assert bad not in txt, (fn, bad)
 
 
-# ═══ T-72：关掉即逐字节相同 + 列集恒定（F-105①②③）═════════════════════════
+# T-72: switching off means byte-identical + a constant column set (F-105①②③)
 
 def test_t72_off_switch_byte_identity(client):
-    """① 三开关全关（显式 false）与不发 diagnostics 键 ⇒ 响应逐字节相同；
-    且除恒在场五键外无任何新增键（比较域 = 数值与既有键；第五键
-    absorber_system_masked 为 P3d 评审 P1-3 追加、恒在场、关闭态 []）。"""
+    '① all three switches off (explicit false) vs. not sending the diagnostics key ⇒ byte-identical responses; and no new keys beyond the five always-present keys (the comparison domain = the values and existing keys; the fifth key absorber_system_masked was added by P3d review P1-3, always present, [] in the off state).'
     _login(client)
     spec = _metal_wing_spec()
     _clear_cache()
@@ -347,7 +314,7 @@ def test_t72_off_switch_byte_identity(client):
     assert base['diagnostics']['cross_link_gate']['enabled'] is False
 
 
-# §4.3 第四块列序（发布即冻结，F-45）：与规格原文逐字一致（T-72② 源码级哨兵）
+# the §4.3 fourth-block column order (frozen at release, F-45): verbatim-identical to the spec original (the T-72② source-level sentinel)
 _ABS_COLS_SPEC = [
     'system_id', 'class', 'class_thresholds_dex', 'intervening_or_host',
     'z_abs', 'z_err', 'z_source', 'lambda_rest_lya_vac_aa',
@@ -362,8 +329,7 @@ _ABS_COLS_SPEC = [
 
 
 def test_t72_export_column_set_frozen_and_header_always():
-    """② 吸收系统 CSV 列名冻结且 U-48 关 ⇒ 表头照写、无数据行（导出函数对
-    空 systems 不早退）；forest_stats 列恒空、reasons 列恒非空的载体在场。"""
+    '② the absorber-system CSV column names frozen and U-48 off ⇒ the header still written with no data rows (the export function does not early-return on empty systems); the carrier of the always-empty forest_stats column and the never-empty reasons column is present.'
     with open(os.path.join(FRONT_SPECPHOT, 'export.js'), encoding='utf-8') as f:
         src = f.read()
     seg = src.split('const ABS_COLS = [', 1)[1].split('];', 1)[0]
@@ -371,17 +337,13 @@ def test_t72_export_column_set_frozen_and_header_always():
             if c.strip()]
     assert cols == _ABS_COLS_SPEC
     body = src.split('export function exportAbsorberCsv', 1)[1]
-    assert 'if (!r) return;' in body                 # 仅响应整体缺失才不导
-    assert 'absorber_systems' in body                # 空数组 ⇒ 只出表头行
-    assert 'forest_stats_reasons' in src             # reasons 列载体在场（恒非空）
+    assert 'if (!r) return;' in body                 # only a wholly missing response skips the export
+    assert 'absorber_systems' in body                # an empty array ⇒ only the header row
+    assert 'forest_stats_reasons' in src             # the reasons-column carrier present (never empty)
 
 
 def test_t72_diag_ignored_api2_api3(client, monkeypatch):
-    """④ U-48 键发给 API-2/API-3 ⇒ wing_logn/metal_sat_check 出现在
-    diagnostics_ignored[] 且结果与不发相同（不得 500、不得静默采纳，F-105③）。
-    absorber_ident 的 P3d 评审 P1-2 修订（登记 TECHNICAL）：在 API-2 消费为
-    第五类掩膜/CA-46① 闸门（M-6 空库现状 ⇒ 无段 ⇒ 结果仍与不发逐字节同）、
-    不再进 API-2 的 diagnostics_ignored[]；API-3 不变（仍忽略+回显）。"""
+    "④ sending the U-48 keys to API-2/API-3 ⇒ wing_logn/metal_sat_check appear in diagnostics_ignored[] and the result is identical to not sending them (no 500, no silent adoption, F-105③). The P3d review P1-2 revision of absorber_ident (registered in TECHNICAL): in API-2 it is consumed as the fifth-class mask/CA-46① gate (the current empty-library M-6 state ⇒ no segments ⇒ the result still byte-identical to not sending it) and no longer enters API-2's diagnostics_ignored[]; API-3 unchanged (still ignored + echoed)."
     _login(client)
     spec = _wing_spec(span_kms=3000.0)
     ph_body = {'spectrum': spec,
@@ -401,12 +363,12 @@ def test_t72_diag_ignored_api2_api3(client, monkeypatch):
         ph_body, diagnostics={'absorber_ident': True, 'wing_logn': True,
                               'metal_sat_check': True})))
     assert d['diagnostics_ignored'] == ['wing_logn', 'metal_sat_check']
-    assert 'cross_link_gate' not in d['diagnostics']      # M-6 空 ⇒ 无掩膜无回显
+    assert 'cross_link_gate' not in d['diagnostics']      # M-6 empty ⇒ no mask, no echo
     assert 'diagnostics_ignored' not in base
     d2 = dict(d)
     d2.pop('diagnostics_ignored')
     assert json.dumps(base, sort_keys=True) == json.dumps(d2, sort_keys=True)
-    # API-3（continuum）：最小合法请求 + U-48 键 ⇒ 同纪律（ absorber_ident 仍忽略）
+    # API-3 (continuum): a minimal legal request + the U-48 keys ⇒ the same discipline (absorber_ident still ignored)
     c_body = {'spectrum': spec, 'models': ['pl'], 'mw': {'correct': False}}
     _clear_cache()
     cb = _json(client.post('/api/specphot/continuum', json=c_body))
@@ -418,12 +380,10 @@ def test_t72_diag_ignored_api2_api3(client, monkeypatch):
     assert json.dumps(cb, sort_keys=True) == json.dumps(cd, sort_keys=True)
 
 
-# ═══ T-73：双连续谱族对照与 CA-45（F-100）═══════════════════════════════════
+# T-73: the dual-continuum-family comparison and CA-45 (F-100)
 
 def test_t73_spread_recompute_and_ca45_trigger():
-    """同一份翼数据：默认（族 A=当前选定自拟后冻结、族 B=lnλ poly 联合重拟）
-    两族一致（spread≈0）；族 A 连续谱安置故意偏 35% ⇒ spread>|阈| 且与
-    |A−B| 复算一致、四个区间端点全在场。"""
+    "the same wing data: under the defaults (family A = the currently selected self-drafted one, frozen; family B = a joint lnλ poly refit) the two families agree (spread≈0); deliberately shifting family A's continuum placement by 35% ⇒ spread>|threshold|, consistent on recomputation with |A−B|, with all four interval endpoints present."
     spec = _wing_spec()
     lam, flux, sigma = (np.asarray(spec['lam_aa']), np.asarray(spec['flux']),
                         np.asarray(spec['flux_err']))
@@ -438,19 +398,18 @@ def test_t73_spread_recompute_and_ca45_trigger():
     wf1 = _diag.wing_logn_two_families(
         lam, flux, sigma, z_abs=Z_SYS, b_kms=C_WING_B_KMS,
         lambda_rest_lya_vac_aa=LYA_VAC, f_osc=F_LYA,
-        cont_a_override=cont * 1.35)                # 族 A 安置故意偏 35%
+        cont_a_override=cont * 1.35)                # family A's placement deliberately shifted by 35%
     assert abs(wf1['wing_spread_dex']
                - abs(wf1['wing_logn'] - wf1['wing_logn_alt'])) < 1e-12
     assert wf1['wing_spread_dex'] > C_WING_SPREAD_DEX
     for k in ('wing_logn', 'wing_logn_alt', 'wing_logn_err_lo',
               'wing_logn_err_hi', 'wing_logn_alt_err_lo',
               'wing_logn_alt_err_hi'):
-        assert wf1[k] is not None, k                # 两族四端点同屏
+        assert wf1[k] is not None, k                # the two families' four endpoints on the same screen
 
 
 def test_t73_ca45_assembly_and_txt24_swap(monkeypatch):
-    """装配级：翼拟合 spread 超阈 ⇒ 系统告警 CA-45 在场（禁 quadrature 合成、
-    族 B 不是 competing 模型）；前端 TXT-24 换成"系统项"那句（源码级）。"""
+    'assembly level: the wing-fit spread over threshold ⇒ the system-level warning CA-45 present (quadrature combination forbidden; family B is not a competing model); the frontend TXT-24 switches to the "system term" sentence (source-level).'
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', _m6_table())
 
     ident = {'detected': True, 'detect_sigma': 40.0, 'wing_snr_res': 100.0,
@@ -476,24 +435,23 @@ def test_t73_ca45_assembly_and_txt24_swap(monkeypatch):
         budget_left=None)
     e = systems[0]
     ca45 = [w for w in e['warnings'] if w['code'] == 'CA-45']
-    assert ca45 and '不得当 1σ 读' in ca45[0]['message']
+    assert ca45 and 'must not be read as 1σ' in ca45[0]['message']
     assert 'quadrature' in ca45[0]['message']
-    assert 'wing_logn_alt' in e and e['wing_logn_alt'] == 19.9   # 族 B 同屏
+    assert 'wing_logn_alt' in e and e['wing_logn_alt'] == 19.9   # family B on the same screen
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', None)
     with open(os.path.join(FRONT_SPECPHOT, 'lines_ui.js'), encoding='utf-8') as f:
         ui = f.read()
     assert 'TXT24_CA45' in ui and '主导项是连续谱安置' in ui
 
 
-# ═══ T-74：交叉链接闸门与「钉住者不双计」（F-103/F-104）══════════════════════
+# T-74: the cross-link gate and "the pinned are not double-counted" (F-103/F-104)
 
 def test_t74_band_frac_reuses_s1_arithmetic():
-    """① 波段通带被吸收系统掩掉 ~25% ⇒ frac 与 S1 band_integrals 的
-    n_masked/(n_masked+n_used) 同值（复用同口径，不另算）。"""
+    "① a band's passband ~25% masked by an absorber system ⇒ frac equals S1 band_integrals' n_masked/(n_masked+n_used) (the same convention reused, not computed separately)."
     from specphot.response import band_integrals
     lam = np.arange(4000.0, 5000.0, 1.0)
     flux = (np.arange(lam.size, dtype=float) * 0.0) + C0
-    segs = [[4750.0, 4999.0]]                      # 通带 4000–5000 内 25%
+    segs = [[4750.0, 4999.0]]                      # 25% inside the 4000–5000 passband
     mask = (lam >= 4750.0) & (lam <= 4999.0)
     cl, ct = [4000.0, 5000.0], [1.0, 1.0]
     rows = _diag.cross_link_band_fracs(lam, mask, [('t', cl, ct)])
@@ -528,9 +486,7 @@ def _stage_with_m6(monkeypatch, row_over=None, spec_lam=(3600.0, 4700.0),
 
 
 def test_t74_metal_route_z_and_cross_link_line_center(monkeypatch):
-    """②③ metal_lines 路由：z_abs/z_err 由被链接金属线行换元（F-70）；
-    线心落蓝侧掩膜段 ⇒ 线行挂 CA-46 并计 n_lines_in_masked_absorbers；
-    钉住量不双计（b_source/metadata、z_abs 只走 covariance 一条）。"""
+    '②③ the metal_lines routing: z_abs/z_err substituted from the linked metal-line row (F-70); a line core falling in a blue-side mask segment ⇒ the line row flags CA-46 and counts into n_lines_in_masked_absorbers; pinned quantities not double-counted (b_source/metadata and z_abs go only through the single covariance path).'
     row, (systems, gate, _rs) = _stage_with_m6(
         monkeypatch, row_over={'lambda_center_input_aa': 3630.0})
     e = systems[0]
@@ -539,18 +495,17 @@ def test_t74_metal_route_z_and_cross_link_line_center(monkeypatch):
     assert e['z_err'] is not None and e['z_err'] > 0
     assert e['masked_ranges'] and e['blue_side_igm_masked'] is True
     assert gate['blue_side_igm_masked'] is True
-    assert gate['n_lines_in_masked_absorbers'] == 1          # 线心在掩膜段内
+    assert gate['n_lines_in_masked_absorbers'] == 1          # the line core inside the mask segment
     assert any(w['code'] == 'CA-46' for w in row['warnings'])
-    assert e['err_source']['wing_logn'] == 'profile'         # 剖面一条
+    assert e['err_source']['wing_logn'] == 'profile'         # one path: profile
     assert e['err_source'].get('wing_b_assumption_kms') == 'metadata'
     assert e['err_source']['z_abs'] == 'covariance'
     for pinned in ('wing_b_assumption_kms', 'b_source'):
-        assert e['err_source'].get(pinned) == 'metadata'     # 不进 profile/cov
+        assert e['err_source'].get(pinned) == 'metadata'     # does not enter profile/cov
 
 
 def test_t74_no_sat_err_columns_and_aod_notes(monkeypatch):
-    """④⑥ sat_flag 只由被链接线行 depth 导出（无 sat_*_err 列）；AOD 适用性
-    双支反例 ⇒ notes 点名是哪一支；双向 notes + 单云声明常驻；输入数组不被改。"""
+    "④⑥ sat_flag derived only from the linked line row's depth (no sat_*_err columns); the AOD-applicability two-branch counter-cases ⇒ the notes name which branch; two-way notes + the single-cloud declaration always present; the input arrays not modified."
     lam = np.arange(3600.0, 4700.0, 1.0)
     flux = np.full(lam.size, C0)
     sig = np.full(lam.size, 3e-17)
@@ -568,9 +523,9 @@ def test_t74_no_sat_err_columns_and_aod_notes(monkeypatch):
                     if c.startswith('sat_') and c.endswith('_err')]
     notes = '；'.join(e['notes'])
     assert 'C_AOD_SNR_RES_MIN' in notes and 'C_AOD_SAMP_MIN' in notes
-    assert '偏高' in notes and '偏低' in notes            # 双向（F-104②）
-    assert 'single absorbing cloud' in notes             # F-104⑤ 常驻
-    # 适用性满足 ⇒ notes 不点名哪支
+    assert 'integral high' in notes and 'column density low' in notes            # two-way (F-104②)
+    assert 'single absorbing cloud' in notes             # F-104⑤ always present
+    # applicability satisfied ⇒ the notes do not name a branch
     row2, (systems2, _g2, _r2) = _stage_with_m6(
         monkeypatch, row_over={'depth': 0.3},
         flags={'absorber_ident': True, 'wing_logn': False,
@@ -578,15 +533,14 @@ def test_t74_no_sat_err_columns_and_aod_notes(monkeypatch):
     e2 = systems2[0]
     assert e2['sat_flag'] == 'unsaturated'
     notes2 = '；'.join(e2['notes'])
-    assert 'C_AOD_SNR_RES_MIN' in notes2                 # 适用性说明在场
-    assert '不适用（' not in notes2
+    assert 'C_AOD_SNR_RES_MIN' in notes2                 # the applicability statement present
+    assert 'not applicable (' not in notes2
     assert np.array_equal(flux, flux0) and np.array_equal(sig, sig0)
     assert np.array_equal(flux, flux0) and np.array_equal(sig, sig0)
 
 
 def test_t74_b_envelope_monotonic_and_budget_pool():
-    """④⑤ b 包络随 b 单调（logN(b=10) ≥ logN(b=25) ≥ logN(b=50)，低 N 翼）；
-    共享池余量不足 ⇒ 回落不出 + 书面原因（F-95③）。"""
+    '④⑤ the b envelope monotonic in b (logN(b=10) ≥ logN(b=25) ≥ logN(b=50), the low-N wing); insufficient shared-pool headroom ⇒ no fallback emitted + a written reason (F-95③).'
     spec = _wing_spec(logn=18.7)
     lam, flux, sigma = (np.asarray(spec['lam_aa']), np.asarray(spec['flux']),
                         np.asarray(spec['flux_err']))
@@ -599,14 +553,13 @@ def test_t74_b_envelope_monotonic_and_budget_pool():
     rows2, reason2 = _diag.b_envelope(
         lam, flux, sigma, z_abs=Z_SYS, lambda_rest_lya_vac_aa=LYA_VAC,
         f_osc=F_LYA, budget_left=100)
-    assert rows2 == [] and 'C_BOOT_N_BUDGET' in reason2 and '回落' in reason2
+    assert rows2 == [] and 'C_BOOT_N_BUDGET' in reason2 and 'fall back' in reason2
 
 
-# ═══ 闸门态与解锁条件（U-48 + M-4/M-6；HTTP 层）══════════════════════════════
+# the gated state and unlock conditions (U-48 + M-4/M-6; the HTTP layer)
 
 def test_u48_gate_entry_library_default(client):
-    """M-6 缺（库内现状）+ absorber_ident ⇒ 200 + 闸门格：值键全 null +
-    书面原因（F-94③/F-105①）；M-4/M-6 完成前的合法降级形态。"""
+    'M-6 missing (the current in-library state) + absorber_ident ⇒ 200 + a gate cell: all value keys null + a written reason (F-94③/F-105①); the legitimate degraded form before M-4/M-6 are complete.'
     _login(client)
     spec = _metal_wing_spec()
     body = _line_body(spec, 1253.0, diagnostics={'absorber_ident': True})
@@ -623,27 +576,25 @@ def test_u48_gate_entry_library_default(client):
 
 
 def test_u48_z_source_missing_gate(client, monkeypatch):
-    """M-6 有 Lyα 但请求无显式 z、线心不匹配金属线 ⇒ z_abs 无输入源闸门格。"""
+    'M-6 has Lyα but the request has no explicit z and the line core matches no metal line ⇒ a gate cell with no input source for z_abs.'
     _login(client)
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', _m6_table())
     spec = _wing_spec(span_kms=21000.0)
-    spec['meta'].pop('z')                       # 谱记录也无 z ⇒ user_z 路由缺
+    spec['meta'].pop('z')                       # the spectrum record has no z either ⇒ the user_z route missing
     body = _line_body(spec, 3760.0, diagnostics={'absorber_ident': True})
     try:
         _clear_cache()
         d = _json(_post(client, body))
         assert r_ok(d)
         e = d['diagnostics']['absorber_systems'][0]
-        assert 'z_abs 无输入源' in e['reason']
+        assert 'z_abs has no input source' in e['reason']
         assert e['z_source'] is None and e['wing_logn'] is None
     finally:
         monkeypatch.setattr(_reg, 'M6_LINE_TABLE', None)
 
 
 def test_u48_full_numeric_with_fixture(client, monkeypatch):
-    """解锁态（合成 fixture 模拟 M-6 复核）：三开关全开 ⇒ metal_lines 路由
-    z_abs、engineering_default b、两族 log N、class、蓝侧第五类掩膜（mask_hash
-    变化）、TXT-25 reasons、notes 双向/单云；err_source[wing_logn]='profile'。"""
+    "the unlocked state (a synthetic fixture simulating the M-6 re-review): all three switches on ⇒ metal_lines routes z_abs, engineering_default b, the two families' log N, class, the blue-side fifth-class mask (mask_hash changes), TXT-25 reasons, and two-way/single-cloud notes; err_source[wing_logn]='profile'."
     _login(client)
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', _m6_table())
     try:
@@ -669,7 +620,7 @@ def test_u48_full_numeric_with_fixture(client, monkeypatch):
         assert e['sat_flag'] in ('saturated', 'unsaturated')
         notes = '；'.join(e['notes'])
         assert 'single absorbing cloud' in notes
-        # 第五类掩膜 ⇒ mask_hash 与关闭态不同（absorber 槽非空）
+        # the fifth-class mask ⇒ mask_hash differs from the off state (the absorber slot non-empty)
         _clear_cache()
         d0 = _json(_post(client, _line_body(spec, 1548.204)))
         assert d0['mask_hash'] != d['mask_hash']
@@ -679,7 +630,7 @@ def test_u48_full_numeric_with_fixture(client, monkeypatch):
         monkeypatch.setattr(_reg, 'M6_LINE_TABLE', None)
 
 
-# ═══ F-103① 第五类掩膜（preprocess.merge_masks 的 absorber 槽）══════════════
+# F-103① the fifth-class mask (the absorber slot of preprocess.merge_masks)
 
 def test_f103_fifth_mask_category_merge_and_hash():
     from specphot import preprocess as pre
@@ -690,7 +641,7 @@ def test_f103_fifth_mask_category_merge_and_hash():
     assert m1['n_masked'] == 26 and m0['n_masked'] == 0
     assert bool(np.any(m1['mask_bool'])) and not bool(np.any(m0['mask_bool']))
     assert pre.mask_hash(m0, lam, 'h') != pre.mask_hash(m1, lam, 'h')
-    # V-13 过滤（越界段被滤）+ 去重：同段重复申报不改变掩膜与哈希（W-36 同族）
+    # V-13 filtering (out-of-range segments filtered) + deduplication: repeated declarations of the same segment change neither the mask nor the hash (same family as W-36)
     m2 = pre.merge_masks(lam, [], absorber_ranges=[[4500.0, 4525.0],
                                                    [4500.0, 4525.0],
                                                    [9000.0, 9100.0]])
@@ -698,15 +649,13 @@ def test_f103_fifth_mask_category_merge_and_hash():
     assert pre.mask_hash(m1, lam, 'h') == pre.mask_hash(m2, lam, 'h')
 
 
-# ═══ P3d 评审修复（4 P1 + 5 P2；登记 docs/TECHNICAL.md P3d 评审修复段）═══════
+# P3d review fixes (4 P1 + 5 P2; registered in the P3d review-fixes section of docs/TECHNICAL.md)
 
 def test_p1_1_cross_link_gate_keyset(client, monkeypatch):
-    """P1-1：cross_link_gate 键集 = §4.2 原文七键 + 实现追加键
-    {enabled, bands_ca46}（追加键登记 docs/TECHNICAL.md）；未启用态
-    n_bands_over_gate=0、b_source/z_source=null（F-105① 的"未启用"值）。"""
+    'P1-1: the cross_link_gate key set = the seven keys of the §4.2 original + implementation-added keys {enabled, bands_ca46} (the added keys registered in docs/TECHNICAL.md); in the not-enabled state n_bands_over_gate=0, b_source/z_source=null (F-105①\'s "not enabled" values).'
     _login(client)
     spec = _metal_wing_spec()
-    # 关闭态：未启用值
+    # the off state: the not-enabled values
     _clear_cache()
     d0 = _json(_post(client, _line_body(spec, 1548.204)))
     g0 = d0['diagnostics']['cross_link_gate']
@@ -716,8 +665,8 @@ def test_p1_1_cross_link_gate_keyset(client, monkeypatch):
                        'bands_ca46'}
     assert g0['enabled'] is False and g0['n_bands_over_gate'] == 0
     assert g0['b_source'] is None and g0['z_source'] is None
-    # 开启态（M-6 fixture）：键集恒定、b/z source 回显钉住路由、无波段积分 ⇒
-    # bands_masked_frac 恒空、n_bands_over_gate=0（F-103① 判定量在 API-2 侧）
+    # the on state (the M-6 fixture): the key set constant, b/z sources echoing the pinned routes, no band integrals ⇒
+    # bands_masked_frac always empty, n_bands_over_gate=0 (F-103①'s decision quantity lives on the API-2 side)
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', _m6_table())
     try:
         _clear_cache()
@@ -735,8 +684,7 @@ def test_p1_1_cross_link_gate_keyset(client, monkeypatch):
 
 
 def test_p1_3_absorber_system_masked_top_level(client, monkeypatch):
-    """P1-3：顶层 diagnostics.absorber_system_masked 恒在场（§4.2 键位）；
-    值 = 各系统 masked_ranges 的并集（同源，不另立掩膜通路）；U-48 关 ⇒ []。"""
+    "P1-3: top-level diagnostics.absorber_system_masked always present (the §4.2 key position); the value = the union of the systems' masked_ranges (same source, no separate mask path); U-48 off ⇒ []."
     _login(client)
     spec = _metal_wing_spec()
     _clear_cache()
@@ -756,9 +704,7 @@ def test_p1_3_absorber_system_masked_top_level(client, monkeypatch):
 
 
 def test_p1_4_z_envelope_unit():
-    """P1-4/F-99① 单元：z_err 不可得 ⇒ 不出 + 书面原因；正常 ⇒ 钉住值居中、
-    三点 z 升序、窗宽 = C_WING_Z_WIN_SIGMA·σ_z；共享池余量不足 ⇒ 回落不出
-    （F-95③）。"""
+    'P1-4/F-99① unit: z_err unavailable ⇒ nothing emitted + a written reason; normal ⇒ the pinned value centered, the three z points ascending, window width = C_WING_Z_WIN_SIGMA·σ_z; insufficient shared-pool headroom ⇒ no fallback emitted (F-95③).'
     spec = _wing_spec(logn=18.7)
     lam = np.asarray(spec['lam_aa'])
     flux = np.asarray(spec['flux'])
@@ -780,28 +726,23 @@ def test_p1_4_z_envelope_unit():
 
 
 def test_p1_4_logn_spread_over_z_assembly(monkeypatch):
-    """P1-4/F-99① 装配：metal_lines 路由（z_err 可得）⇒ logn_spread_over_z
-    回显（追加键、恒在场，只作灵敏度展示、不进 err_source）；user_z 路由
-    （z_err 不可得）⇒ null + 书面原因（F-94③）。"""
+    'P1-4/F-99① assembly: the metal_lines route (z_err available) ⇒ logn_spread_over_z echoed (an added key, always present, used only for sensitivity display, not entering err_source); the user_z route (z_err unavailable) ⇒ null + a written reason (F-94③).'
     row, (systems, _g, _rs) = _stage_with_m6(monkeypatch)
     e = systems[0]
     assert e['z_source'] == 'metal_lines'
     assert e['logn_spread_over_z'] is not None and e['logn_spread_over_z'] >= 0
-    assert 'logn_spread_over_z' not in e['err_source']     # 不进误差通路
+    assert 'logn_spread_over_z' not in e['err_source']     # does not enter the uncertainty path
     row2, (systems2, _g2, _r2) = _stage_with_m6(
         monkeypatch, row_over={'detected': False, 'lambda_obs_vac_aa': None,
                                'lambda_err_aa': None})
     e2 = systems2[0]
     assert e2['z_source'] == 'user_z'
     assert e2['logn_spread_over_z'] is None
-    assert any('z 窗口灵敏度' in n and 'z_err' in n for n in e2['notes'])
+    assert any('the z-window sensitivity' in n and 'z_err' in n for n in e2['notes'])
 
 
 def test_p1_2_ca46_band_rows_api2(client, monkeypatch):
-    """P1-2（HTTP 层）：U-48 absorber_ident 开 + M-6 fixture 给 Lyα + 谱带 z=2
-    ⇒ 吸收系统第五类掩膜并入（mask_hash 第 4 槽），通带被掩占比 >
-    C_XLINK_MASK_MAX 的波段行挂 CA-46（①支）且 diagnostics.cross_link_gate
-    回显；关 ⇒ 无 CA-46、无 cross_link_gate（S1 不产 absorber_systems）。"""
+    'P1-2 (the HTTP layer): U-48 absorber_ident on + the M-6 fixture providing Lyα + a spectrum at z=2 ⇒ the absorber-system fifth-class mask merged in (the 4th slot of mask_hash), band rows whose masked passband fraction exceeds C_XLINK_MASK_MAX flagged CA-46 (branch ①), and diagnostics.cross_link_gate echoed; off ⇒ no CA-46, no cross_link_gate (S1 produces no absorber_systems).'
     _login(client)
     monkeypatch.setattr(_reg, 'M6_LINE_TABLE', _m6_table())
     try:
@@ -834,11 +775,11 @@ def test_p1_2_ca46_band_rows_api2(client, monkeypatch):
         assert frac > C_XLINK_MASK_MAX
         assert gate['n_bands_over_gate'] == 1
         assert gate['blue_side_igm_masked'] is True
-        assert 'absorber_systems' not in d_on['diagnostics']   # 家族结果只在 API-4
-        assert 'diagnostics_ignored' not in d_on               # absorber_ident 已消费
-        # 第五类掩膜 ⇒ mask_hash 变化（第 4 槽非空）
+        assert 'absorber_systems' not in d_on['diagnostics']   # family results only in API-4
+        assert 'diagnostics_ignored' not in d_on               # absorber_ident consumed
+        # the fifth-class mask ⇒ mask_hash changes (the 4th slot non-empty)
         assert d_on['mask_hash'] != d_off['mask_hash']
-        # 关 ⇒ 无 CA-46、无 cross_link_gate
+        # off ⇒ no CA-46, no cross_link_gate
         blob = json.dumps(d_off, ensure_ascii=False)
         assert 'CA-46' not in blob
         assert 'cross_link_gate' not in d_off['diagnostics']
@@ -846,32 +787,29 @@ def test_p1_2_ca46_band_rows_api2(client, monkeypatch):
         monkeypatch.setattr(_reg, 'M6_LINE_TABLE', None)
 
 
-# ═══ W-35：前端走查（源码级扫描）══════════════════════════════════════════
+# W-35: the frontend walkthrough (source-level scan)
 
 def test_w35_frontend_source_scan():
     with open(os.path.join(FRONT_SPECPHOT, 'lines_ui.js'), encoding='utf-8') as f:
         ui = f.read()
     for k in ('absorber_ident', 'wing_logn', 'metal_sat_check'):
-        assert f'data-k="{k}"' in ui, k                  # U-48 三开关渲染
+        assert f'data-k="{k}"' in ui, k                  # the three U-48 switches rendered
     assert 'TXT24' in ui and 'TXT25' in ui and 'TXT24_CA45' in ui
-    # 联动：未勾 ident 时另两项禁用；R 不可得 ⇒ wing_logn 禁用（F-69）
+    # coupling: with ident unticked the other two are disabled; R unavailable ⇒ wing_logn disabled (F-69)
     assert "(!p.absorber_ident || nOr(p.R) == null || computing) ? 'disabled'" in ui
     assert '只随 API-4 提交' in ui
-    # 结果卡同屏：两族 logN + 四端点 + spread 徽章 + b/z source + class + thresholds
+    # the result card on one screen: the two families' logN + the four endpoints + the spread badge + b/z sources + class + thresholds
     for needle in ('wing_logn_alt', 'wing_logn_alt_err_hi', 'wing_spread_dex',
                    'b_source', 'z_source', 'class_thresholds_dex', 'sat_flag',
                    'TXT-25', 'forest_stats_reasons', 'cross_link_gate'):
         assert needle in ui, needle
-    # 导出按钮 + 请求侧只在 ident 勾选时携带另两项（不静默连带开启）
+    # the export button + the request side carries the other two only when ident is ticked (no silent enabling along with it)
     assert 'sp-lexpabs' in ui
     assert 'if (p.absorber_ident) {' in ui and 'diag.absorber_ident = true;' in ui
 
 
-# ═══ 真实 M-4/M-6 数据重跑登记（照 T-10/T-51 先例 skip）══════════════════════
+# the real-M-4/M-6-data rerun registered (skipped per the T-10/T-51 precedent)
 
-@pytest.mark.skip(reason='T-69…T-74 的数值路径已按合成口径全测（本文件）；验收'
-                         '原文要求在 M-4（R）与 M-6（复核线表）真实落地后重跑'
-                         '全部走查——两前置未完成前生产请求恒为闸门格（F-98①），'
-                         '照 T-10/T-21/T-51 先例登记 skip。')
+@pytest.mark.skip(reason='the numeric paths of T-69…T-74 fully tested under the synthetic convention (this file); the acceptance original requires rerunning the full walkthrough once M-4 (R) and M-6 (the re-review line list) are really in place — before both prerequisites are complete, production requests are always gate cells (F-98①); registered as skip per the T-10/T-21/T-51 precedent.')
 def test_p3d_rerun_on_m4_m6_completed():
-    raise AssertionError('M-4/M-6 未完成')
+    raise AssertionError('M-4/M-6 not complete')
