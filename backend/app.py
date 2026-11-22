@@ -61,6 +61,11 @@ def init_db():
             "ALTER TABLE transients ADD COLUMN IF NOT EXISTS gext_distmod DOUBLE PRECISION"))
         conn.execute(text(
             "ALTER TABLE host_galaxies ADD COLUMN IF NOT EXISTS gext_distmod DOUBLE PRECISION"))
+        # 2026-11-22: host_galaxies.source 承载的是宿主出处文献串（不是建模时的「提交账号名」），
+        # ETL 按 info.host_galaxy.source 原样写入；128 字符余量已被长出处串撞破（DES15C3mgq 150 字符
+        # 让整批 --sync 事务回滚）。varchar→text 是元数据变更，不重写表、可重复执行。
+        conn.execute(text(
+            "ALTER TABLE host_galaxies ALTER COLUMN source TYPE TEXT"))
         # 2026-09-22: T0 reference/offset (pure metadata, not used in time computation)
         conn.execute(text(
             "ALTER TABLE transients ADD COLUMN IF NOT EXISTS t0_ref TEXT"))

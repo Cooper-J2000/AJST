@@ -465,7 +465,9 @@ class HostGalaxy(Base):
                                                          # legacy rows missing the key are treated as false downstream)
     derived       = Column(JSONB, default=dict)          # The adopted fitting parameters (m_star/sfr/...)
     comment       = Column(Text, nullable=True)
-    source        = Column(String(128), nullable=True)   # The ingesting account
+    source        = Column(Text, nullable=True)          # Provenance citation for the host data (ETL writes
+                                                         # info.host_galaxy.source verbatim; TEXT since 2026-11-22 —
+                                                         # VARCHAR(128) was hit by long multi-paper citations)
     created_at    = Column(DateTime, default=lambda: utcnow())
     updated_at    = Column(DateTime, default=lambda: utcnow(),
                            onupdate=lambda: utcnow())
