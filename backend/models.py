@@ -483,6 +483,8 @@ class HostGalaxy(Base):
             'redshift': self.redshift,
             'redshift_err': self.redshift_err,
             'redshift_type': self.redshift_type,
+            'distmod': (self.gext_distmod if self.gext_distmod is not None
+                        else distance_modulus(self.redshift)),
             'photometry': self.photometry or [],
             'derived': self.derived or {},
             'comment': self.comment,

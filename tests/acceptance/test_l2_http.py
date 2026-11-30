@@ -158,6 +158,21 @@ def test_transient_detail_round_trip(client):
     assert detail['lc_count'] == first['lc_count']
 
 
+def test_host_detail_includes_distance_modulus(client, db_cur):
+    'The host preview uses the host redshift and its own Planck18 distance modulus.'
+    db_cur.execute('SELECT transient_id FROM host_galaxies ORDER BY transient_id LIMIT 1')
+    row = db_cur.fetchone()
+    if not row:
+        pytest.skip('There are no host galaxies in the database yet')
+    detail = _json(client.get(f"/api/hosts/{row['transient_id']}"))
+    assert 'distmod' in detail
+    if detail['redshift'] is not None and detail['redshift'] > 0:
+        from models import distance_modulus
+        assert detail['distmod'] == distance_modulus(detail['redshift'])
+    else:
+        assert detail['distmod'] is None
+
+
 def test_pos_error_confidence_is_controlled(client):
     'v2.36: the localization uncertainty confidence level must appear in both list and details, with values restricted (90/68/3sigma/1sigma or null)'
     allowed = (None, '90', '68', '3sigma', '1sigma')

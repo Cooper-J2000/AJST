@@ -1,7 +1,7 @@
 // === 宿主星系标签页（详情页内嵌） ===
 // 由 detail.js 在切换到「宿主星系」标签时调用 initHostfitTab(container, tid)，
 // 切走或页面重渲染时调用 destroyHostfitTab() 停止轮询。
-// 三个卡片：宿主信息（查看/编辑/测光表）、拟合配置（pcigale / prospector 双引擎）、拟合任务与结果。
+// 四个卡片：宿主信息（查看/编辑/测光表）、测光预览、拟合配置（pcigale / prospector 双引擎）、拟合任务与结果。
 import {
   isAuthed, isAdmin, showToast,
   getHost, saveHost, getFilters,
@@ -10,6 +10,10 @@ import {
 } from '../api.js';
 import { parseRA, parseDec, attachCoordHint } from '../coords.js';
 import { esc, escAttr, sci3 } from '../utils.js';
+import { ensureFilterCache } from '../bands.js';
+import {
+  destroyHostPhotometryPreview, renderHostPhotometryPreview,
+} from './host_photometry.js';
 
 const POLL_INTERVAL = 5000;
 const MIN_FIT_POINTS = 4;   // 参与拟合的勾选测光点下限
@@ -19,6 +23,7 @@ let _tid = null;
 let _host = null;           // GET /hosts/<tid> 结果；null = 无记录(404)
 let _photRows = [];         // 测光表编辑状态 [{use,band,mag,mag_err,mag_sys,source,upperlimit,gext_corr}]（gext_corr=null 表示未选择）
 let _bandList = null;       // GET /filters 缓存（测光 band 下拉/补全候选）
+let _filtersData = [];      // 完整滤光片定义（测光预览的波长与透过率曲线）
 let _hfConfig = null;       // GET /hostfit/config 缓存
 let _jobs = [];
 let _pollTimer = null;
@@ -137,6 +142,11 @@ export async function initHostfitTab(container, tid) {
     </div>
     <div class="row g-3 mt-0">
       <div class="col-12">
+        <div class="card" id="hfPhotPreview"></div>
+      </div>
+    </div>
+    <div class="row g-3 mt-0">
+      <div class="col-12">
         <div class="card">
           <div class="card-header d-flex justify-content-between align-items-center">
             <span>拟合任务</span>
@@ -159,10 +169,12 @@ export async function initHostfitTab(container, tid) {
   try {
     if (!_bandList) {
       const fl = await getFilters().catch(() => []);
+      _filtersData = fl || [];
       // 按波长升序作为候选顺序
-      _bandList = (fl || []).slice().sort((a, b) => (a.wavelength || 0) - (b.wavelength || 0)).map(f => f.id);
+      _bandList = _filtersData.slice().sort((a, b) => (a.wavelength || 0) - (b.wavelength || 0)).map(f => f.id);
     }
   } catch { _bandList = []; }
+  ensureFilterCache(_filtersData);
   try {
     _host = await getHost(tid);
   } catch (e) {
@@ -179,6 +191,7 @@ export async function initHostfitTab(container, tid) {
     gext_corr: p.gext_corr === true,
   }));
   renderHostCard();
+  renderHostPhotometryPreview(document.getElementById('hfPhotPreview'), _host, _filtersData);
 
   try {
     if (!_hfConfig) {
@@ -199,6 +212,7 @@ export async function initHostfitTab(container, tid) {
 
 export function destroyHostfitTab() {
   if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
+  destroyHostPhotometryPreview();
   _tid = null;
   _host = null;
   _selectedId = null;
@@ -425,6 +439,7 @@ async function saveHostInfo() {
     _host = await saveHost(_tid, body);
     showToast('宿主信息已保存', 'success');
     renderHostCard();
+    renderHostPhotometryPreview(document.getElementById('hfPhotPreview'), _host, _filtersData);
     renderConfigCard();   // 固定红移模式的只读值跟随刷新
   } catch (e) {
     showToast(`保存失败: ${e.message}`, 'danger');
@@ -1052,6 +1067,7 @@ async function writeToHost(detail) {
     _host = await saveHost(_tid, body);
     showToast('拟合结果已写入宿主信息', 'success');
     renderHostCard();
+    renderHostPhotometryPreview(document.getElementById('hfPhotPreview'), _host, _filtersData);
     renderConfigCard();
   } catch (e) {
     showToast(`写入失败: ${e.message}`, 'danger');

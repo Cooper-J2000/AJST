@@ -2212,3 +2212,26 @@ SN Icn（Ic 伴窄 He/CSM 线、多为快演化）	SN Icn (Ic with narrow He/CSM
 SN II（有 H）	SN II (H present)
 SN IIb（H 由有到无，后期似 Ib）	SN IIb (H disappears over time; resembles Ib at late times)
 SN IIn（窄 H 发射线、CSM 相互作用）	SN IIn (narrow H emission lines; CSM interaction)
+宿主测光预览	Host photometry preview
+无需拟合	No fitting required
+星等: 观测者系	Magnitude: observer frame
+星等: 绝对星等	Magnitude: absolute
+绝对星等 M = m_AB − μ(z_host)，不含 K 改正	Absolute magnitude M = m_AB − μ(z_host), without K-correction
+宿主红移未知，无法计算距离模数	Host redshift is unknown; the distance modulus cannot be calculated.
+显示流量密度与波段半高全宽误差棒	Show flux-density and filter-FWHM error bars
+叠加库中对应波段的归一化透过率曲线	Overlay normalized transmission curves for matching catalog bands
+暂无已保存的宿主测光数据。	No saved host photometry is available.
+测光点缺少有效波段波长或无法换算星等，暂无可绘制数据。	Photometry points lack valid band wavelengths or magnitude conversion; no plottable data are available.
+${…} 个测光点	${…} photometry points
+${…} 条透过率曲线	${…} transmission curves
+细线为归一化透过率；水平误差棒取其半高全宽，纵向误差棒由 mag_err 换算，缺失时按 0.2 mag 计。上限点以倒三角显示。	Thin lines show normalized transmission; horizontal error bars use the FWHM, and vertical error bars are converted from mag_err (0.2 mag when missing). Upper limits are shown as downward triangles.
+右轴星等统一换算到 AB；绝对星等 M = m_AB − μ(z_host)，不含 K 改正。	The right axis is converted to AB; absolute magnitude is M = m_AB − μ(z_host), without K-correction.
+${…} 行因缺有效波长或星等换算失败而未绘制。	${…} rows were not plotted because they lacked a valid wavelength or magnitude conversion.
+观测者系波长 λ (Å)	Observer-frame wavelength λ (Å)
+流量密度 Fν (mJy)	Flux density Fν (mJy)
+观测者系星等 m (AB)	Observer-frame magnitude m (AB)
+绝对星等 M	Absolute magnitude M
+观测者系星等 m	Observer-frame magnitude m
+（缺省值）	(default)
+原始测光	Original photometry
+录入值已做银河系消光改正	The entered value has been corrected for Galactic extinction

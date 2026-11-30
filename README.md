@@ -69,7 +69,8 @@ law, FRED pulse) with 1σ credible bands from emcee posteriors:
   host-extinction combinations plus joint constraints (FS+RS pairs,
   two-component jets); corner plots and chains archived per job.
 - **Host galaxies** — per-event host coordinates, redshift, and photometry
-  (AB/Vega/ST), with a SED-fitting tab running
+  (AB/Vega/ST), with a fit-independent wavelength–flux/magnitude preview
+  (dual axes and filter-transmission error bars), plus a SED-fitting tab running
   [CIGALE/pcigale](https://cigale.lam.fr) (Boquien et al. 2019) or
   [prospector](https://prospect.readthedocs.io) (Johnson et al. 2021);
   fixed-z or photo-z runs with one-click write-back of M*, SFR, age, A_V.

@@ -172,7 +172,7 @@ BibTeX 可能很长，前端不整段展示，仅提供「复制到剪贴板」�
 
 ### 2.6 `host_galaxies` — 宿主星系（2026-08-29 新增）
 
-每个源至多一行（transient_id UNIQUE）。详情页「宿主星系」tab 展示与维护；pcigale / prospector SED 拟合（见 §8.20）结果经用户确认后写入 `derived`。
+每个源至多一行（transient_id UNIQUE）。详情页「宿主星系」tab 展示与维护；已存测光可直接绘制双轴预览，pcigale / prospector SED 拟合（见 §8.20）结果经用户确认后写入 `derived`。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -445,7 +445,7 @@ time,time_err,time_unit,mjd,band,flux_density,flux_density_err,flux_density_unit
 | POST | `/api/articles` | 添加文章条目 `{transient_id, name, url, title?, bibtex?}`（自动记录 `source`=当前账户） | 登录 |
 | PUT | `/api/articles/<id>` | 修改文章条目 `{name?, url?, title?, bibtex?}`（title/bibtex 传空串即清空） | 管理员 |
 | DELETE | `/api/articles/<id>` | 删除文章条目 | 管理员 |
-| GET | `/api/hosts/<tid>` | 宿主星系信息（无记录 404） | 否 |
+| GET | `/api/hosts/<tid>` | 宿主星系信息（无记录 404；v2.43 起响应含只读派生字段 `distmod`，优先取 `gext_distmod`，NULL 时按宿主红移现算 Planck18 距离模数） | 否 |
 | PUT | `/api/hosts/<tid>` | upsert 宿主信息 `{ra?, dec?, redshift?, redshift_err?, redshift_type?, photometry?, derived?, comment?}`（`ra`/`dec` 支持十进制度或时分秒；`photometry` 项可含 `upperlimit`，`mag_err` 可空，见 §8.22；v2.15 起每行必须显式携带 `gext_corr` true/false，缺失返回 400，见 §8.24） | 登录 |
 | DELETE | `/api/hosts/<tid>` | 删除宿主信息 | 管理员 |
 | GET | `/api/export/host_photometry/<tid>` | 导出宿主测光 CSV/JSON（含实时计算的改正后星等 `mag_gextcor` 列，见 §8.24） | 登录 |
@@ -1082,7 +1082,8 @@ frontend/
     ├── app.js                # 路由 + 鉴权 UI + 全局函数
     ├── api.js                # API 客户端 + 鉴权状态（唯一实现，filters/admin 均复用；401 时派发 ajst:auth-expired 事件刷新导航）
     ├── utils.js              # 共享工具：esc/escAttr/fmtNum/safeUrl/minOf/maxOf/sci3 等（2026-09-12 起各页面统一引用）
-    ├── chart_plugins.js      # Chart.js 误差棒插件统一实现（各图表页共用，2026-09-12 起）
+    ├── chart_plugins.js      # Chart.js 误差棒插件统一实现（各图表页共用；v2.43 起 xRangeOf 支持非对称水平误差端点）
+    ├── host_photometry.js    # 宿主测光预览纯计算：AB/Vega/ST→mJy、透过率 FWHM、双轴范围（浏览器/Node 共用）
     ├── layout.js             # 页面容器组件
     ├── i18n/                 # 中英文运行时与生成词典（index.js / translations.js）
     ├── spec_lines.js         # TNS 风格谱线标记：谱线组数据 + Chart.js 标记插件 + 面板 HTML（v2.7）
@@ -1106,6 +1107,7 @@ frontend/
         ├── stats.js          # 全局统计（全天图/红移柱状图/波段覆盖）
         ├── relations.js      # 统计关系（11 条按领域分节/评级与时效徽章/文献真值线+σ_int 带/分组拟合/导出 CSV）
         ├── hostfit_tab.js    # 详情页「宿主星系」标签页（宿主信息/测光表/pcigale·prospector 拟合，见 §8.20、§8.22）
+        ├── host_photometry.js # 宿主测光双轴预览卡（Chart.js 绘图/交互；数据准备复用 js/host_photometry.js）
         ├── sed_tab.js        # 详情页「SED 分析」标签页（SED 构建/拟合/结果/时间序列诊断，见 §8.27）
         ├── stats_hosts.js    # 宿主星系统计子页（覆盖率/M*/SFR/绝对星等—红移图，见 §8.22）
         ├── create.js         # 新建事件
@@ -1920,6 +1922,19 @@ Times/STIX/Noto Serif SC 回退链），轴线描边、网格弱化，覆盖详�
   （v2.18 起顶部**引擎单选 pcigale / prospector**，按引擎显示对应参数区；固定红移 /
   测光红移模式）、任务队列（5s 轮询，任务列表与结果区显示引擎徽标）、结果展示
   （best/bayes 参数表 + SED 图 + 产物下载；prospector 结果另含 corner 角图）。
+- **免拟合测光预览（v2.43）**：宿主信息与拟合配置下方新增全宽「宿主测光预览」卡，直接读取
+  `GET /api/hosts/<tid>` 已保存的全部 `photometry`，不读取拟合任务/结果，也不受测光表「参与拟合」勾选影响；
+  保存宿主信息或回写拟合红移后即时重绘，切出标签页销毁 Chart.js 实例。
+  - 横轴为滤光片有效波长 `filters.wavelength`（Å，观测者系，对数）；左轴为观测流量密度 Fν（mJy，对数），
+    右轴为线性反向 AB 星等，可切观测者系 `m_AB` 或绝对星等 `M = m_AB − μ(z_host)`。
+    `μ` 来自宿主响应新增的 `distmod`（`gext_distmod` 缓存，NULL 回退 Planck18 现算）；无有效红移时禁用
+    绝对星等选项。此换算是纯距离模数改正，**不含 K 改正**，横轴也不随绝对星等模式转入静止系。
+  - AB/Vega/ST 统一复用 `bands.js::pointToMJy` 换算（Vega→AB 用 `vega2ab`，ST 经 Fλ→Fν），
+    右轴由左轴当前流量范围逐点对应换算。纵向误差 σ_F = F·ln(10)·σ_m/2.5；非上限行 `mag_err`
+    缺失按既有 0.2 mag 缺省值，上限行用倒三角且不画纵向误差。
+  - 对有 `filters.extra_data.transmission` 的同名 band，叠加峰值归一化透过率细线；在曲线全局峰值两侧
+    对半高交点线性插值，以 `[λ_FWHM,low, λ_FWHM,high]` 绘制可非对称的水平误差棒（共享误差棒插件新增
+    `xRangeOf`，原 `xErrOf` 行为不变）。缺有效波长或无法完成星等换算的行弃画并计数提示。
 - 拟合子系统 `backend/hostfit/`：作业记录复用 `fitting_results` 表（model_name 按引擎为
   `pcigale_host` / `prospector_host`，状态在 extra_data.status，extra_data.engine 记录引擎；
   v2.18 前缺 engine 字段的存量任务按 model_name 推断），`jobs.py` 按引擎分发 runner，
@@ -2474,6 +2489,15 @@ A: 必须重启 Flask 进程：`systemctl --user restart ajst-catalog`（或手�
 ---
 
 ## 十一、版本历史
+
+### v2.43（2026-11-30）— 宿主星系测光免拟合双轴预览
+
+- 单源「宿主星系」页新增独立测光预览卡：波长—流量密度/AB 星等双轴，支持观测者系星等与
+  `M = m_AB − μ(z_host)` 绝对星等切换（无 K 改正）；直接展示已存测光，无需创建或完成拟合任务。
+- 复用 AB/Vega/ST→mJy 换算与既有绘图主题；绘制流量误差棒，并按库内透过率曲线叠加归一化曲线、
+  插值求半高宽水平误差棒；支持误差棒/曲线开关及中英文界面。
+- `HostGalaxy.to_dict()` 新增 `distmod` 只读派生字段；新增前端数值与 FWHM Node 回归测试、宿主 HTTP
+  距离模数契约测试。详见 §8.20。
 
 ### v2.42（2026-11-16）— 危险操作按钮统一改用橙色
 

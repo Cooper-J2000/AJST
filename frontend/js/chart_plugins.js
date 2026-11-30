@@ -10,6 +10,7 @@ import { normErr } from './utils.js';
 //   enabled     () => bool，图头「误差棒」开关（默认恒 true）
 //   errOf       (ds, raw, i) => number|null，y 误差来源（ds._errorValues[i] 或 raw.err）
 //   xErrOf      (ds, raw, i) => number|null，x 误差来源（可选；提供时画水平误差棒，钳到 x 轴范围）
+//   xRangeOf    (ds, raw, i) => [min,max]|null，非对称 x 误差端点（优先于 xErrOf）
 //   skipDataset (ds) => bool，整个数据集跳过（上限点层/拟合线层等）
 //   skipPoint   (raw) => bool，单点跳过（如 raw.isUL）
 export function createYErrBarPlugin(opts = {}) {
@@ -18,6 +19,7 @@ export function createYErrBarPlugin(opts = {}) {
     enabled = () => true,
     errOf,
     xErrOf = null,
+    xRangeOf = null,
     skipDataset = null,
     skipPoint = null,
   } = opts;
@@ -59,12 +61,15 @@ export function createYErrBarPlugin(opts = {}) {
                 ctx.stroke();
               }
             }
-            // 水平时间误差棒（钳到 x 轴范围；log 轴上 xs.min>0 恒成立）
-            if (xErrOf && xScale) {
-              const xe = xErrOf(ds, raw, i);
-              if (xe != null && xe > 0 && isFinite(raw.x)) {
-                const lo = Math.max(raw.x - xe, xScale.min);
-                const hi = Math.min(raw.x + xe, xScale.max);
+            // 水平误差棒（钳到 x 轴范围；xRangeOf 支持非对称端点）
+            if ((xErrOf || xRangeOf) && xScale && isFinite(raw.x)) {
+              const range = xRangeOf ? xRangeOf(ds, raw, i) : null;
+              const xe = !range && xErrOf ? xErrOf(ds, raw, i) : null;
+              const rawLo = range ? Number(range[0]) : (xe > 0 ? raw.x - xe : null);
+              const rawHi = range ? Number(range[1]) : (xe > 0 ? raw.x + xe : null);
+              if (rawLo != null && rawHi != null && isFinite(rawLo) && isFinite(rawHi)) {
+                const lo = Math.max(rawLo, xScale.min);
+                const hi = Math.min(rawHi, xScale.max);
                 if (hi > lo) {
                   const xL = xScale.getPixelForValue(lo);
                   const xR = xScale.getPixelForValue(hi);
