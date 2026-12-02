@@ -7,11 +7,12 @@
 
 ## 0. 铁律（违反即返工；改流程前先读这一节）
 
-1. **合并外部 PR 一律 `gh pr merge <n> --merge`（merge commit），禁止 squash / rebase 合并**（2026-10-12 维护者裁定）。
-   数据仓库一源一 PR，merge commit 让每个源在 main 上是**可整块回滚的节点**：`git revert -m 1 <merge>` 一次撤掉一个源，
-   `git log --first-parent` 能逐 PR 扫读。#1–#51 是该形态；**#52–#83（2026-10-24）曾误用 squash**，维护者已裁定
-   「记档、下批起用 merge commit」，不回溯重写历史（记档见本机报告
-   `docs/ops-history/AJST-Data-PR批次审核-2026-10-24.md`）。细节见 §3。
+1. **合并外部 PR 一律保留 merge commit，禁止 squash / rebase 合并**（2026-10-12 维护者裁定）。
+   1–2 个且彼此无文件交集的 PR 可用 `gh pr merge <n> --merge`；批量 PR 必须在隔离工作树中按顺序
+   `git merge --no-ff` 组成合并列车后一次推送。数据仓库一源一 PR，merge commit 让每个源在 main 上是
+   **可整块回滚的节点**：`git revert -m 1 <merge>` 一次撤掉一个源，`git log --first-parent` 能逐 PR 扫读。
+   #1–#51 是该形态；**#52–#83（2026-10-24）曾误用 squash**，维护者已裁定「记档、下批起用 merge commit」，
+   不回溯重写历史（记档见本机报告 `docs/ops-history/AJST-Data-PR批次审核-2026-10-24.md`）。细节见 §3。
 2. **真相方向不可反**：平时数据库是权威，网页端改动只写库；发布前必须 `etl.py --dump`。裸 `python3 backend/etl.py`
    会 TRUNCATE 库再用文件覆盖库（跑前先 `pg_dump` 留底）。见 §2。
 3. **两份 `.gitignore` 自己都不进 git**：换机器 / 新 worktree 后第一件事是按 §6 重建，否则 `git add -A` 会把
@@ -64,10 +65,12 @@ git add -A && git commit -m "data: …（vX.YZ）" && git push
 ```
 代码改动同理，在代码仓库根提交推送（格式见 `docs/COMMIT-CONVENTION.md`）。
 
-**合并外部 PR**（铁律 1，见 §0）：`gh pr merge <n> --merge` —— 统一用 **merge commit**（2026-10-12 维护者裁定）：数据仓库一源一 PR，
-merge commit 让每个源在 main 上是一个**可整块回滚的节点**（`git revert -m 1 <merge>`），`git log --first-parent`
-能逐 PR 扫读；#1–#51 已是此形态（此前本行误写 `--rebase`）。合并后 `git pull --ff-only`（远端若已有他人/Action
-的新提交，用 `git pull --rebase`）。
+**合并外部 PR**（铁律 1，见 §0）：统一保留 **merge commit**（2026-10-12 维护者裁定）。1–2 个且彼此无文件交集的
+PR 可用 `gh pr merge <n> --merge`；批量 PR 在隔离工作树按 PR 号升序 `git merge --no-ff`，解完冲突后一次推送。
+数据仓库一源一 PR，merge commit 让每个源在 main 上是一个**可整块回滚的节点**（`git revert -m 1 <merge>`），
+`git log --first-parent` 能逐 PR 扫读；#1–#51 已是此形态。隔离工作树禁止 rebase；真远端若已有他人/Action
+新提交，fetch 后用 `git merge --no-ff <真远端>/main` 吸收更新。日常本地工作区只在干净且可快进时
+`git pull --ff-only`；脏或分叉就停止并询问，不得改用 rebase。
 
 ## 4. 不进 GitHub 的数据（本地保留）
 
