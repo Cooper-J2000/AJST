@@ -1,4 +1,4 @@
-"specphot's code-side registry (02 §12's M-1). Registers the curve convention `curve_kind` for the 29 bands that already have transmission curves in the catalog: - 'transmission': the filter's transmission (excluding detector/atmosphere etc. system responses). - 'throughput': the system's total response curve. The verdict basis (M-1): all three source branches of the host's filtercurves (the pcigale built-in library / user uploads / SVO FPS) parse only transmissions, unconditionally peak-normalized ⇒ all 29 live entries are 'transmission'; only entries the author manually replaced with measured system response curves would be marked 'throughput'. Why not write it into filters.extra_data: `etl.py --filters` overwrites that field wholesale (M-1 registered this pitfall), and the convention key would be silently cleared ⇒ the convention lives only on the code side. The curves themselves are in filters.extra_data['transmission'] (peak-normalized, Å ascending, per backend/filtercurves.py:10-15), read at runtime by meta.py; this table does not copy curves. Data snapshot: a read-only query of the production catalog on 2026-09-30 (81 filters rows, 29 with transmission)."
+"specphot's code-side registry (02 §12's M-1). Registers the curve convention `curve_kind` for the 59 bands that already have transmission curves in the catalog: - 'transmission': the filter's transmission (excluding detector/atmosphere etc. system responses). - 'throughput': the system's total response curve. The verdict basis (M-1): all three source branches of the host's filtercurves (the pcigale built-in library / user uploads / SVO FPS) parse only transmissions, unconditionally peak-normalized ⇒ all 59 live entries are 'transmission'; only entries the author manually replaced with measured system response curves would be marked 'throughput'. Why not write it into filters.extra_data: `etl.py --filters` overwrites that field wholesale (M-1 registered this pitfall), and the convention key would be silently cleared ⇒ the convention lives only on the code side. The curves themselves are in filters.extra_data['transmission'] (peak-normalized, Å ascending, per backend/filtercurves.py:10-15), read at runtime by meta.py; this table does not copy curves. Data snapshot: a read-only query of the production catalog on 2026-12-09 (92 filters rows, 59 with transmission)."
 
 # {filter_id: {'curve_kind': ..., 'source_note': ...}}
 # source_note records the curve's provenance (the pcigale built-in library name / the SVO FPS id), for CA-01 and troubleshooting.
@@ -32,6 +32,36 @@ CURVE_REGISTRY = {
     'Spitzer-IRAC.I4': {'curve_kind': 'transmission', 'source_note': 'pcigale built-in library spitzer.irac.I4'},
     'wise-w3':        {'curve_kind': 'transmission', 'source_note': 'pcigale built-in library wise.W3'},
     'wise-w4':        {'curve_kind': 'transmission', 'source_note': 'pcigale built-in library wise.W4'},
+    'TESS':           {'curve_kind': 'transmission', 'source_note': 'SVO FPS TESS/TESS.Red'},
+    'F090W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F090W'},
+    'F098M': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F098M'},
+    'F105W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F105W'},
+    'F110W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F110W'},
+    'F115W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F115W'},
+    'F125W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F125W'},
+    'F140W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F140W'},
+    'F150W2': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F150W2'},
+    'F160W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_IR.F160W'},
+    'F200W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F200W'},
+    'F222M': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/NICMOS3.F222M'},
+    'F250W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_HRC.F250W'},
+    'F275W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_UVIS2.F275W'},
+    'F277W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F277W'},
+    'F330W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_HRC.F330W'},
+    'F336W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFC3_UVIS2.F336W'},
+    'F356W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F356W'},
+    'F410M': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F410M'},
+    'F435W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F435W'},
+    'F444W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS JWST/NIRCam2025.F444W'},
+    'F450W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFPC2-PC.F450W'},
+    'F475W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F475W'},
+    'F555W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F555W'},
+    'F606W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F606W'},
+    'F625W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F625W'},
+    'F702W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/WFPC2-PC.F702W'},
+    'F775W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F775W'},
+    'F814W': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F814W'},
+    'F850LP': {'curve_kind': 'transmission', 'source_note': 'SVO FPS HST/ACS_WFC.F850LP'},
 }
 
 CURVE_KINDS = ('transmission', 'throughput')

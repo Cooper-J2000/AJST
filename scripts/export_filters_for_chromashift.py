@@ -3,7 +3,7 @@
 
 ChromaShift (the pure-library successor of the snredshift engine, editable-installed
 from ../Astro_Software/ChromaShift) does not ship a filter registry: the caller
-supplies one.  AJST is the source of record (`catadata/filters.json`, 81 records, a
+supplies one.  AJST is the source of record (`catadata/filters.json`, 92 records, a
 subset carrying a peak-normalised response curve), and this script renders it into
 the layout ChromaShift's `FilterBank.load()` reads:
 
@@ -108,9 +108,9 @@ def read_curve(name: str, extra: dict) -> tuple[list[float], list[float]] | None
     """The record's transmission table, `None` if the source has none to give, or the
     reason a table it *does* give cannot be exported as a curve.
 
-    The three-way return is the point: 52 of the 81 source records legitimately carry
+    The three-way return is the point: 33 of the 92 source records legitimately carry
     only a nominal wavelength, and those are still worth exporting for the delta-band
-    mode -- saying so 52 times would only train the reader to skip the line that
+    mode -- saying so 33 times would only train the reader to skip the line that
     matters.  A *malformed* table is different, and it is reported.
     """
     table = (extra.get("transmission") or {})

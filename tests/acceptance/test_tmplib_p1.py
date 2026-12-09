@@ -1,4 +1,4 @@
-"The template library × K-correction P1 acceptance: API-2/3/6 contracts, T-05..T-17, T-30..T-33. Anchors (all first measured by calling the engine directly, then written into asserts): - golden: sn2006aj B z=0.05 rest[6,9]d ⇒ mag_AB [18.968803668841545, 18.945926115416185] (bit-identical to chromashift USAGE_zh.md §3.2); - sn2006aj's surface t_valid ≈ [0.0026, 34.81] rest-day (load_surface measured); - at2017gfo Ks z=0.4 ⇒ mode=band, absolute_mag_reference=out-of-coverage, finite mag, M/K=NaN (engine direct-call measured); - sn2006aj F098M z=0.05 auto ⇒ mode=mono downgrade (engine direct-call measured); - the Δμ seven values: psql + engine re-verification (sn2002ap +0.2920 / at2017gfo −0.1530 over CA-13). HTTP contract cases go through a Flask test_client (create_app connects to the catalog for init_db; the whole group skips when the catalog is unreachable — the same strategy as test_tmplib_p0.py). T-14/T-15' Δμ/offset numbers depend on the in-catalog counterpart source rows (gext_distmod/t0), likewise asserted only when the client is available. T-26 (stale semantics under concurrency) is reserved for after P2 opens surface building; T-29 (the existing two modes' behavior unchanged) is proven by all the old tests staying green."
+"The template library × K-correction P1 acceptance: API-2/3/6 contracts, T-05..T-17, T-30..T-33. Anchors (all first measured by calling the engine directly, then written into asserts): - golden: sn2006aj B z=0.05 rest[6,9]d ⇒ mag_AB [18.968803668841545, 18.945926115416185] (bit-identical to chromashift USAGE_zh.md §3.2); - sn2006aj's surface t_valid ≈ [0.0026, 34.81] rest-day (load_surface measured); - at2017gfo Ks z=0.4 ⇒ mode=band, absolute_mag_reference=out-of-coverage, finite mag, M/K=NaN (engine direct-call measured); - sn2006aj Y z=0.05 auto ⇒ mode=mono downgrade (engine direct-call measured); - the Δμ seven values: psql + engine re-verification (sn2002ap +0.2920 / at2017gfo −0.1530 over CA-13). HTTP contract cases go through a Flask test_client (create_app connects to the catalog for init_db; the whole group skips when the catalog is unreachable — the same strategy as test_tmplib_p0.py). T-14/T-15' Δμ/offset numbers depend on the in-catalog counterpart source rows (gext_distmod/t0), likewise asserted only when the client is available. T-26 (stale semantics under concurrency) is reserved for after P2 opens surface building; T-29 (the existing two modes' behavior unchanged) is proven by all the old tests staying green."
 import os
 import re
 import sys
@@ -222,8 +222,8 @@ def test_predict_out_of_coverage_edge_band(client):  # T-07 / CA-04
 
 
 def test_predict_auto_downgrades_to_mono(client):  # T-09 / CA-02
-    'sn2006aj F098M (a band with no curve on the surface) auto ⇒ mono degradation + CA-02.'
-    r = _post(client, {'template_id': 'sn2006aj', 'band': 'F098M', 'z': 0.05,
+    'sn2006aj Y (a band with no curve on the surface) auto ⇒ mono degradation + CA-02.'
+    r = _post(client, {'template_id': 'sn2006aj', 'band': 'Y', 'z': 0.05,
                        'n_times': 20})
     assert r.status_code == 200
     c = r.get_json()['curve']

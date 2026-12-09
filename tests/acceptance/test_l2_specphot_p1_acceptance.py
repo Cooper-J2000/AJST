@@ -270,7 +270,7 @@ def test_t23_ca_codes_triggered_with_nonempty_english(client):
     collect(_post(client, _upload_body(flux=[1e-20] * 12,
                                        meta={'flux_unit': 'erg/s/cm^2/Angstrom'})))
     # 4. The **premise branch** of the monochromatic approximation CA-04: no curve + allow_mono ⇒ band_integrals
-    # goes band_mode='mono' (F-16). In the current database state all 29/29 registered bands have curves,
+    # goes band_mode='mono' (F-16). In the current database state all 59/59 registered bands have curves,
     # and unregistered bands are rejected first by E-04(curve_missing) ⇒ CA-04 is unreachable via the API (a data state,
     # not a code state); here the function-level branch is pinned + the source-level message presence (see the assertion below).
     import numpy as np

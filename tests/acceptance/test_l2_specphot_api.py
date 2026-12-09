@@ -84,7 +84,7 @@ def test_api1_meta_without_spectrum_id(client):
     cov = d['curve_coverage']
     assert cov['n_bands'] == len(d['bands'])
     assert cov['n_with_curve'] == sum(1 for b in d['bands'] if b['has_curve'])
-    # M-1 self-consistency: the 29 ids of registry correspond one-to-one with the bands that have curves in the DB
+    # M-1 self-consistency: the 59 ids of registry correspond one-to-one with the bands that have curves in the DB
     assert cov['n_registered'] == len(registry.CURVE_REGISTRY)
     assert cov['unregistered_with_curve'] == []
     assert cov['registry_fingerprint'] == registry.registry_fingerprint()

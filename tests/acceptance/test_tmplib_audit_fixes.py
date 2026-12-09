@@ -172,15 +172,16 @@ def test_t21_z_conflict_three_cases():
 # the T-35 guard: the answerable fraction equals the ledger template by template (a renewed drift of the P1-2 convention turns it red)
 
 def test_t35_indomain_matches_ledger():
-    '01 §E.6 ledger: nine templates 5813/5959 = 97.5%; per template sn2002ap 913, at2018cow 962, sn1998bw 2059, at2017gfo 512 (measured under the load_samples convention).'
+    '01 §E.6 ledger with the current 59 response curves: nine templates 5811/5959 = 97.5%; per template sn2002ap 913, at2018cow 962, sn1998bw 2059, at2017gfo 512 (measured under the load_samples convention). Adding NIR curves makes two at2025ulz F110W rows not-on-surface rather than answered in monochromatic mode.'
     lib = paths.read_library(_ROOT)
     assert lib['templates']['sn2002ap']['in_domain']['total'] == 913
     assert lib['templates']['at2018cow']['in_domain']['total'] == 962
     assert lib['templates']['sn1998bw']['in_domain']['total'] == 2059
     assert lib['templates']['at2017gfo']['in_domain']['total'] == 512
+    assert lib['templates']['at2025ulz']['in_domain']['answered'] == 176
     tot = sum(e['in_domain']['total'] for e in lib['templates'].values())
     ans = sum(e['in_domain']['answered'] for e in lib['templates'].values())
-    assert (tot, ans) == (5959, 5813)
+    assert (tot, ans) == (5959, 5811)
 
 
 def test_p1_5_top_engine_pin_matches_live():

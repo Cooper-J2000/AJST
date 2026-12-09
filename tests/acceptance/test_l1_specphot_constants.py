@@ -1,4 +1,4 @@
-"L1: the specphot constants tables (02 §7.1/7.2/7.7) and the registry (M-1). Covered clauses: T-21 air↔vacuum conversion anchors (always call the host's wavconvert, never write the formulas in-house) T-39 constant monotonicity and self-consistency (the subset of constants already landed in this slice; the rest are filled in with their own slices) T-44 constants with the same values as the host (MIN_POINTS / WL_MIN / WL_MAX) M-1 registry: all 29 bands with curves registered with curve_kind, all 'transmission' in production"
+"L1: the specphot constants tables (02 §7.1/7.2/7.7) and the registry (M-1). Covered clauses: T-21 air↔vacuum conversion anchors (always call the host's wavconvert, never write the formulas in-house) T-39 constant monotonicity and self-consistency (the subset of constants already landed in this slice; the rest are filled in with their own slices) T-44 constants with the same values as the host (MIN_POINTS / WL_MIN / WL_MAX) M-1 registry: all 59 bands with curves registered with curve_kind, all 'transmission' in production"
 import math
 import re
 
@@ -149,18 +149,23 @@ def test_t44_constants_match_host():
 
 # ─── M-1：registry ────────────────────────────────────────────────────
 
-# 2026-09-30 read-only query of the production database: filters has 81 rows in total, 29 rows' extra_data contains transmission
+# 2026-12-09 read-only query of the production database: filters has 92 rows in total, 59 rows' extra_data contains transmission
 GOLDEN_CURVE_BANDS = frozenset([
     'fuv', 'nuv', 'uvot-uvw2', 'uvot-uvm2', 'uvot-uvw1', 'uvot-u', 'uvot-b', 'uvot-v',
     'U', 'B', 'V', 'R', 'I', 'u', 'g', 'r', 'i', 'z', 'J', 'H', 'Ks',
     'wise-w1', 'wise-w2', 'wise-w3', 'wise-w4',
     'Spitzer-IRAC.I1', 'Spitzer-IRAC.I2', 'Spitzer-IRAC.I3', 'Spitzer-IRAC.I4',
+    'TESS',
+    'F090W', 'F098M', 'F105W', 'F110W', 'F115W', 'F125W', 'F140W', 'F150W2',
+    'F160W', 'F200W', 'F222M', 'F250W', 'F275W', 'F277W', 'F330W', 'F336W',
+    'F356W', 'F410M', 'F435W', 'F444W', 'F450W', 'F475W', 'F555W', 'F606W',
+    'F625W', 'F702W', 'F775W', 'F814W', 'F850LP',
 ])
 
 
-def test_m1_registry_covers_exactly_the_29_curve_bands():
+def test_m1_registry_covers_exactly_the_59_curve_bands():
     assert frozenset(registry.registered_filter_ids()) == GOLDEN_CURVE_BANDS
-    assert len(registry.CURVE_REGISTRY) == 29
+    assert len(registry.CURVE_REGISTRY) == 59
 
 
 def test_m1_all_entries_are_transmission_with_source_note():

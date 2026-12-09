@@ -243,6 +243,6 @@ def test_engine_derived_rows_are_complete(scalar):
 
 
 def test_gext_corr_true_row_count_snapshot(scalar):
-    'Snapshot pin: 2444 rows across 37 sources have gext_corr=true (the entered authoritative value was already corrected). Verified on 2026-11-16: every row satisfies the reference/comment evidence invariant, and none has engine-derived mag_gextcor/flux_density_gextcor values. This flag is set only by reviewed data entry; engine recomputation never touches it. Re-verify these invariants by hand before updating the pin.'
+    'Snapshot pin: 7012 rows have gext_corr=true (the entered authoritative value was already corrected). Re-verified on 2026-12-09 after the external-feedback repair: every row satisfies the reference/comment evidence invariant, and none has engine-derived mag_gextcor/flux_density_gextcor values. This flag is set only by reviewed data entry; engine recomputation never touches it. Re-verify these invariants by hand before updating the pin.'
     n = scalar('SELECT count(*) FROM lightcurves WHERE gext_corr IS TRUE')
-    assert n == 2444, (f"the gext_corr=true row count moved from the snapshot value 2444 to {n}: this flag is decided by entry alone; any change needs a manual re-check of the convention")
+    assert n == 7012, (f"the gext_corr=true row count moved from the snapshot value 7012 to {n}: this flag is decided by entry alone; any change needs a manual re-check of the convention")
