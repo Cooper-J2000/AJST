@@ -248,6 +248,10 @@ python3 etl.py --dump --prune
 > 清理：`python3 etl.py --dump --prune`（移到 `backups/dump_prune_<时间>/`，可逆；库里 0 源时
 > 一律拒绝，孤儿数超过 `max(50, 现有源数×0.2)` 时拒绝，需 `--prune-force`）。只读自检：
 > `scripts/check_db_file_sync.py`（退出码 1 = 有差异；`scripts/preflight.sh` 第 10 组会跑）。
+> 自检覆盖四类差异（2026-12-14 起）：孤儿 info/lc 文件、陈旧 CSV（库 0 点而文件有行）、
+> 逐源行数不等，以及**库内有测光点但 `lc/<id>.csv` 不存在**——最后这一类的成因是
+> `--sync` 只按文件 upsert，源级处置 PR（删 CSV / 把行迁到另一个源）不会清掉库内旧行；
+> 处置前先确认该源是否被判零测光，再 `delete from lightcurves where transient_id=<id>`。
 
 ### 3.2 单位处理（导入时）
 
