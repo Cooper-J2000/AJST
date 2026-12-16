@@ -166,6 +166,153 @@ function makeFitLabel(fit) {
   return `${fit.band} BPL: α1=${sig3(prm.alpha1)}, α2=${sig3(prm.alpha2)}, tb=${sig3(prm.tb)}s`;
 }
 
+function powerRefLabel(fit) {
+  const tDisplay = fit.t_ref / _lcZfac + _lcChartDxRef();
+  return `power-law: α=${sig3(fit.params.alpha)}, F(${sci3(tDisplay)}s)=${sci3(fit.f_ref)}mJy`;
+}
+
+function syncPowerRefParams(fit) {
+  fit.params.A = fit.f_ref * Math.pow(fit.t_ref, fit.params.alpha);
+  fit.label = powerRefLabel(fit);
+}
+
+// Update only the dragged reference dataset; rebuilding the whole Chart on every
+// mousemove would be needlessly expensive and would interrupt the drag gesture.
+function updatePowerRefDataset(chart, fit) {
+  syncPowerRefParams(fit);
+  const t0 = fit.pmin, t1 = fit.pmax;
+  if (!(t0 > 0 && t1 > t0)) return;
+  for (const ds of chart.data.datasets) {
+    if (ds._powerRef !== fit || !ds._refToXY) continue;
+    const data = [];
+    for (let i = 0; i < 120; i++) {
+      const t = t0 * Math.pow(t1 / t0, i / 119);
+      const f = fitModelFlux('pl', fit.params, t);
+      if (f > 0 && isFinite(f)) data.push(ds._refToXY(t, f));
+    }
+    ds.data = data;
+    ds.label = fit.label;
+  }
+  chart.update('none');
+}
+
+const lcPowerRefPlugin = {
+  id: 'lcPowerRefHandles',
+  afterDraw(chart) {
+    const area = chart.chartArea;
+    if (!area) return;
+    const ctx = chart.ctx;
+    chart.data.datasets.forEach((ds, i) => {
+      const fit = ds._powerRef;
+      if (!fit || !ds._refToXY || !chart.isDatasetVisible(i)) return;
+      const p = ds._refToXY(fit.t_ref, fit.f_ref);
+      const x = chart.scales.x.getPixelForValue(p.x);
+      const y = chart.scales.y.getPixelForValue(p.y);
+      if (![x, y].every(isFinite) || x < area.left || x > area.right || y < area.top || y > area.bottom) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = fit.color;
+      ctx.strokeStyle = chartColors().canvasBg;
+      ctx.lineWidth = 1.5;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    });
+  },
+};
+
+function hitPowerRef(chart, mx, my) {
+  if (!chart || !chart.chartArea) return null;
+  let best = null;
+  chart.data.datasets.forEach((ds, i) => {
+    const fit = ds._powerRef;
+    if (!fit || !ds._refToXY || !chart.isDatasetVisible(i)) return;
+    const anchor = ds._refToXY(fit.t_ref, fit.f_ref);
+    const ax = chart.scales.x.getPixelForValue(anchor.x);
+    const ay = chart.scales.y.getPixelForValue(anchor.y);
+    const anchorDist = Math.hypot(mx - ax, my - ay);
+    if (anchorDist <= 12 && (!best || anchorDist < best.dist)) best = { fit, mode: 'anchor', dist: anchorDist };
+    for (const p of ds.data) {
+      const x = chart.scales.x.getPixelForValue(p.x);
+      const y = chart.scales.y.getPixelForValue(p.y);
+      const dist = Math.hypot(mx - x, my - y);
+      if (dist <= 8 && (!best || dist < best.dist)) best = { fit, mode: 'slope', dist };
+    }
+  });
+  return best;
+}
+
+function pointerPowerValues(chart, event, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const mx = event.clientX - rect.left, my = event.clientY - rect.top;
+  const x = chart.scales.x.getValueForPixel(mx);
+  const y = chart.scales.y.getValueForPixel(my);
+  const absMag = (document.getElementById('yMode')?.value || 'flux') === 'absmag' && _lcDistmod != null;
+  const flux = absMag ? Math.pow(10, (16.4 - _lcDistmod - y) / 2.5) : y;
+  const t = (x - _lcChartDxRef()) * _lcZfac;
+  return { mx, my, t, flux };
+}
+
+function attachPowerRefDrag(canvas) {
+  if (canvas._lcPowerRefDragOn) return;
+  canvas._lcPowerRefDragOn = true;
+  let drag = null;
+  canvas.addEventListener('mousedown', (e) => {
+    const chart = lcChartInstance;
+    if (!chart || e.button !== 0) return;
+    const p = pointerPowerValues(chart, e, canvas);
+    const hit = hitPowerRef(chart, p.mx, p.my);
+    if (!hit) return;
+    drag = hit;
+    drag.axisRange = {
+      x: { min: chart.scales.x.min, max: chart.scales.x.max },
+      y: { min: chart.scales.y.min, max: chart.scales.y.max },
+    };
+    chart._lcPowerDragRange = drag.axisRange;
+    e.preventDefault();
+    e.stopImmediatePropagation();  // Do not start rectangle zoom or spectrum click.
+  });
+  const doc = canvas.ownerDocument;
+  const onMove = (e) => {
+    if (!canvas.isConnected) { doc.removeEventListener('mousemove', onMove); return; }
+    const chart = lcChartInstance;
+    if (!drag || !chart || !lcFits.includes(drag.fit)) return;
+    const p = pointerPowerValues(chart, e, canvas);
+    if (!(p.t > 0 && p.flux > 0 && isFinite(p.t) && isFinite(p.flux))) return;
+    const fit = drag.fit;
+    if (drag.mode === 'anchor') {
+      fit.t_ref = p.t;
+      fit.f_ref = p.flux;
+    } else {
+      const dt = Math.log(p.t / fit.t_ref);
+      if (Math.abs(dt) < 0.02) return;
+      const alpha = -Math.log(p.flux / fit.f_ref) / dt;
+      if (!isFinite(alpha) || Math.abs(alpha) > 20) return;
+      fit.params.alpha = alpha;
+    }
+    if (!isFinite(fit.f_ref * Math.pow(fit.t_ref, fit.params.alpha))) return;
+    updatePowerRefDataset(chart, fit);
+  };
+  const onUp = () => {
+    if (!canvas.isConnected) { doc.removeEventListener('mouseup', onUp); return; }
+    if (!drag) return;
+    if (lcChartInstance) delete lcChartInstance._lcPowerDragRange;
+    drag = null;
+    renderFitList();
+    if (lcChartInstance) lcChartInstance.update('none');
+  };
+  doc.addEventListener('mousemove', onMove);
+  doc.addEventListener('mouseup', onUp);
+  canvas.addEventListener('mousemove', (e) => {
+    if (drag || !lcChartInstance) return;
+    const p = pointerPowerValues(lcChartInstance, e, canvas);
+    const hit = hitPowerRef(lcChartInstance, p.mx, p.my);
+    if (hit) canvas.style.cursor = hit.mode === 'anchor' ? 'move' : 'ns-resize';
+  });
+  canvas.addEventListener('mouseleave', () => { if (!drag) canvas.style.cursor = ''; });
+}
+
 // ─── 错误条绘制插件（beforeDatasetsDraw：误差棒画在最底层，不遮挡数据点与拟合线） ───
 let lcShowErr = true;   // 是否绘制误差棒（图头「误差棒」开关）
 const _lcYErrBar = createYErrBarPlugin({
@@ -349,9 +496,16 @@ function _attachSpecHover(canvas) {
   container.appendChild(_specTip);
   canvas.addEventListener('mousemove', (e) => {
     const chart = lcChartInstance;
-    if (!chart || !_lcShowSpec || !chart.chartArea) { _hideSpecTip(); canvas.style.cursor = ''; return; }
+    if (!chart || !chart.chartArea) { _hideSpecTip(); canvas.style.cursor = ''; return; }
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const powerHit = hitPowerRef(chart, mx, my);
+    if (powerHit) {
+      _hideSpecTip();
+      canvas.style.cursor = powerHit.mode === 'anchor' ? 'move' : 'ns-resize';
+      return;
+    }
+    if (!_lcShowSpec) { _hideSpecTip(); canvas.style.cursor = ''; return; }
     const hit = _hitSpecLine(chart, mx, my);
     canvas.style.cursor = hit ? 'pointer' : '';   // 可点击反馈
     if (!hit) { _hideSpecTip(); return; }
@@ -370,7 +524,9 @@ function _attachSpecHover(canvas) {
     const chart = lcChartInstance;
     if (!chart || !_lcShowSpec) return;
     const rect = canvas.getBoundingClientRect();
-    const hit = _hitSpecLine(chart, e.clientX - rect.left, e.clientY - rect.top);
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    if (hitPowerRef(chart, mx, my)) return;
+    const hit = _hitSpecLine(chart, mx, my);
     if (hit) _openSpecPopup(hit);
   });
 }
@@ -681,6 +837,14 @@ function renderFitList() {
   const dxRef = _lcChartDxRef();
   const toChartT = (t) => t / _lcZfac + dxRef;
   el.innerHTML = lcFits.map((fit, i) => {
+    if (fit.manual) {
+      const tDisplay = fit.t_ref / _lcZfac + dxRef;
+      return `<div class="d-flex align-items-center gap-2 mb-1">
+        <span style="display:inline-block;width:24px;border-top:2px dashed ${fit.color}"></span>
+        <span>power-law · t_ref=${sciFormat(tDisplay)}s · F_ref=${sci3(fit.f_ref)}mJy · α=${sig3(fit.params.alpha)}</span>
+        <button class="sp-btn-ghost sp-warning py-0 px-1" onclick="removeLCFit(${i})" title="删除该拟合"><i class="bi bi-trash"></i></button>
+      </div>`;
+    }
     const ptxt = fitParamsText(fit);
     const prange = (fit.pmin !== fit.tmin || fit.pmax !== fit.tmax)
       ? ` · 绘制[${sciFormat(toChartT(fit.pmin))}, ${sciFormat(toChartT(fit.pmax))}]s` : '';
@@ -817,6 +981,48 @@ export function wireLCChartGlobals(bands, bandNames, spectralColors) {
     const rng = document.getElementById('fitTbRange');
     if (rng) rng.style.display = (model === 'bpl' || model === 'sbpl') ? 'inline-flex' : 'none';
   };
+  window.addLCPowerRef = () => {
+    const tChart = parseFloat(document.getElementById('lcPowerTref')?.value);
+    const fRef = parseFloat(document.getElementById('lcPowerFref')?.value);
+    const alpha = parseFloat(document.getElementById('lcPowerAlpha')?.value);
+    if (!(isFinite(tChart) && isFinite(fRef) && isFinite(alpha))) {
+      showToast('power-law 参考线参数须为有限数值', 'warning');
+      return;
+    }
+    if (_lcUseRefX() && _lcT0MJD == null) {
+      showToast('自定义基准且源无 T0 时无法叠加参考线', 'warning');
+      return;
+    }
+    const fromChartT = (v) => (v - _lcChartDxRef()) * _lcZfac;
+    const tRef = fromChartT(tChart);
+    if (!(tRef > 0 && fRef > 0)) {
+      showToast('t_ref 与 F_ref 必须为正值', 'warning');
+      return;
+    }
+    const fit = {
+      model: 'pl', manual: true, band: 'power-law',
+      t_ref: tRef, f_ref: fRef,
+      tmin: tRef, tmax: tRef,
+      pmin: tRef / 10, pmax: tRef * 10,
+      params: { A: fRef * Math.pow(tRef, alpha), alpha },
+      N: 0, color: FIT_COLORS[lcFits.length % FIT_COLORS.length],
+    };
+    const chart = lcChartInstance;
+    if (chart) {
+      const lo = fromChartT(chart.scales.x.min), hi = fromChartT(chart.scales.x.max);
+      if (lo > 0) fit.pmin = lo;
+      if (hi > fit.pmin) fit.pmax = hi;
+    }
+    if (!(fit.pmax > fit.pmin && isFinite(fit.params.A) && fit.params.A > 0)) {
+      showToast('参考线参数或绘制范围无效', 'warning');
+      return;
+    }
+    fit.label = powerRefLabel(fit);
+    lcFits.push(fit);
+    renderFitList();
+    rebuildLCPlot(bands, bandNames, spectralColors);
+  };
+
   window.addLCFit = async () => {
     const model = document.getElementById('fitModel')?.value || 'pl';
     const band = document.getElementById('fitBand')?.value;
@@ -1308,6 +1514,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
 
   // ── 叠加拟合曲线（虚线，按绘制范围 ~120 点；order 保证画在最上层） ──
   for (const fit of lcFits) {
+    if (fit.manual) fit.label = powerRefLabel(fit);
     // 自定义基准但源无 T0：拟合内部坐标（T0 相对秒数）无法换算到新横轴，跳过叠加
     if (useRefX && _lcT0MJD == null) continue;
     const t0 = fit.pmin ?? fit.tmin, t1 = fit.pmax ?? fit.tmax;
@@ -1361,11 +1568,15 @@ function buildLCChart(bands, bandNames, spectralColors) {
       clip: true,   // 拟合线/置信带同样裁剪在 chartArea 内
       order: -1,   // Chart.js：order 越小越晚绘制（显示在最上层）
       _isFit: true,
+      _isPowerRef: !!fit.manual,
+      _powerRef: fit.manual ? fit : null,
+      _refToXY: fit.manual ? ((t, f) => ({ x: t / zfac + dxRef, y: toY(f) })) : null,
     });
   }
 
   // ── 范围计算函数（供 afterDataLimits 使用；手动范围优先） ──
   function computeAxisRange(chart, mode) {
+    if (chart._lcPowerDragRange?.[mode]) return chart._lcPowerDragRange[mode];
     const allX = [], allY = [];
     chart.data.datasets.forEach((ds, i) => {
       const meta = chart.getDatasetMeta(i);
@@ -1419,7 +1630,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
     lcChartInstance = new Chart(ctx, {
     type: 'scatter',
     data: { datasets },
-    plugins: [errorBarPlugin, lcNowLinePlugin, lcSpecLinesPlugin, lcTopAxisPlugin, dragRectPlugin],
+    plugins: [errorBarPlugin, lcNowLinePlugin, lcSpecLinesPlugin, lcTopAxisPlugin, lcPowerRefPlugin, dragRectPlugin],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -1517,6 +1728,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
     lcChartHolder.chart = lcChartInstance;
     buildBandPanel(sortedBands, spectralColors);
     applyBandVisibility();
+    attachPowerRefDrag(ctx);  // Must precede drag-zoom so a line hit can suppress zoom.
     attachDragZoom(lcChartHolder, ctx, (range) => {
       lcAxisRange = range;
       const ids = { xmin: 'axXmin', xmax: 'axXmax', ymin: 'axYmin', ymax: 'axYmax' };

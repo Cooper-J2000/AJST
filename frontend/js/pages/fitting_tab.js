@@ -1022,16 +1022,14 @@ async function loadResult(jobId) {
                  onerror="this.parentElement.innerHTML='<div class=\\'text-secondary small\\'>角图加载失败</div>'">
           </div>
         </div>` : ''}
-        ${detail.files && detail.files.lc_plot ? `
+        ${detail.files && (detail.files.lc_ratio || detail.files.lc_plot) ? `
         <div class="row mt-3">
           <div class="col-lg-10 mx-auto">
-            <div class="small text-secondary mb-1">光变拟合图（错位分波段，虚线为成分拆分）</div>
-            <img src="${esc(detail.files.lc_plot)}" class="img-fluid rounded border" alt="lightcurve plot"
+            <div class="small text-secondary mb-1">${detail.files.lc_ratio
+              ? '光变拟合图 + data/model 比值子图'
+              : '光变拟合图（错位分波段，虚线为成分拆分）'}</div>
+            <img src="${esc(detail.files.lc_ratio || detail.files.lc_plot)}" class="img-fluid rounded border" alt="${detail.files.lc_ratio ? 'lightcurve ratio plot' : 'lightcurve plot'}"
                  onerror="this.parentElement.innerHTML='<div class=\\'text-secondary small\\'>光变图加载失败</div>'">
-            ${detail.files.lc_ratio ? `
-            <div class="small text-secondary mt-2 mb-1">光变拟合图 + data/model 比值子图</div>
-            <img src="${esc(detail.files.lc_ratio)}" class="img-fluid rounded border" alt="lightcurve ratio plot"
-                 onerror="this.style.display='none'">` : ''}
           </div>
         </div>` : ''}
       </div>

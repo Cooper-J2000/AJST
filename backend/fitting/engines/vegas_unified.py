@@ -503,10 +503,12 @@ class VegasUnifiedEngine(BaseEngine):
         # Post-processing: metrics.txt + corner + the light-curve plot (staggered per band + a ratio subplot)
         metrics = save_products(workdir, flat, flat_logp, free_defs, names, df,
                                 model_flux, header, component_flux_fn=comp_fn,
-                                with_ratio=True, logp_max=logp_max)
+                                with_ratio=True, logp_max=logp_max,
+                                warning_list=warnings)
         # The frontend-contract filename: corner.png
-        os.replace(os.path.join(workdir, 'corner_plot.png'),
-                   os.path.join(workdir, 'corner.png'))
+        corner_src = os.path.join(workdir, 'corner_plot.png')
+        if os.path.exists(corner_src):
+            os.replace(corner_src, os.path.join(workdir, 'corner.png'))
 
         # The model light curve lc_model.json (60 log-spaced times per band, 68% credible band, mJy)
         self._make_lc_model(model_flux, flat, flat_logp, free_defs, fixed_params,

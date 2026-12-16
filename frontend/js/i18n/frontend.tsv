@@ -310,6 +310,16 @@ title="该源无红移，静止系不可用"	title="This source has no redshift,
 添加拟合:	Add fit:
 绘制 t_max (s)	Draw t_max (s)
 绘制 t_min (s)	Draw t_min (s)
+power-law 参考线:	Power-law reference line:
+参考时刻 t_ref（与当前图横轴同坐标系，秒）	Reference time t_ref (in the current plot's x-axis coordinates, seconds)
+t_ref 处的流量密度 F_ref (mJy)	Flux density F_ref at t_ref (mJy)
+衰减指数 α：Fν = F_ref × (t/t_ref)^(−α)	Decay index α: Fν = F_ref × (t/t_ref)^(−α)
+添加参考线	Add reference line
+t_ref (s)、F_ref (mJy)、α；拖动圆点调整位置，拖动线条调整斜率	t_ref (s), F_ref (mJy), α; drag the anchor to move the line, or drag the line to change its slope
+power-law 参考线参数须为有限数值	Power-law reference-line parameters must be finite numbers
+自定义基准且源无 T0 时无法叠加参考线	A reference line cannot be overlaid with a custom epoch when the source has no T0
+t_ref 与 F_ref 必须为正值	t_ref and F_ref must be positive
+参考线参数或绘制范围无效	Invalid reference-line parameters or drawing range
 点击排序	Click to sort
 在光变图上以紫色竖虚线标出各光谱的观测时刻（越界时以三角箭头指示方向）	Marks the observation times of the spectra on the light-curve plot with purple vertical dashed lines (when out of range, a triangle arrow indicates the direction).
 该源暂无光谱数据	This source has no spectrum data yet.

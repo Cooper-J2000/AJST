@@ -50,13 +50,13 @@
     },
     {
       "name": "eps_e",
-      "lower": 0.001,
+      "lower": 0.01,
       "upper": 0.5,
       "scale": "log"
     },
     {
       "name": "eps_B",
-      "lower": 1e-06,
+      "lower": 0.001,
       "upper": 0.1,
       "scale": "log"
     },

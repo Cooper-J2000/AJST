@@ -35,7 +35,7 @@ class McmcInterrupted(Exception):
 
 # Model construction (the single implementation shared by the script and notebooks)
 
-RESOLUTIONS = (0.1, 0.25, 10)   # The (phi, theta, t) resolution, matching the built-in Fitter's default
+RESOLUTIONS = None   # Use Model's mode-aware defaults, exactly as the built-in Fitter does
 COMP_CASES = ("fs_rs", "frs_plus_fs")   # Supports the case where component dashed-line splitting applies
 
 _C_CGS = 2.99792458e10                  # The speed of light [cm/s]
@@ -616,8 +616,8 @@ def plot_lightcurve_with_ratio(model_flux_fn, flat, flat_logp, defs, data, outpa
 
 def save_products(outdir, flat, flat_logp, defs, names, data, model_flux_fn,
                   header_lines=(), component_flux_fn=None, with_ratio=True,
-                  offset_base=None, logp_max=None):
-    'Generate metrics.txt / corner_plot.png / lc_plot.png; with_ratio=True additionally outputs lc_ratio_plot.png (light curve + data/model ratio subplot). offset_base may specify the offset baselines of radio/optical/xray bands separately (see _band_offsets). logp_max may be given the full-chain maximum logp (used for chi2_min; defaults to the maximum of the post-burn-in samples).'
+                  offset_base=None, logp_max=None, warning_list=None):
+    'Generate metrics.txt, corner_plot.png, and one light-curve image. with_ratio=True selects lc_ratio_plot.png (light curve + data/model ratio); otherwise lc_plot.png is written. Plotting failures are isolated and appended to warning_list so they do not discard a completed fit or suppress the other products. offset_base may specify the offset baselines of radio/optical/xray bands separately (see _band_offsets). logp_max may be given the full-chain maximum logp (used for chi2_min; defaults to the maximum of the post-burn-in samples).'
     phys = np.column_stack([
         10.0 ** flat[:, i] if d.scale == Scale.log else flat[:, i]
         for i, d in enumerate(defs)
@@ -649,13 +649,23 @@ def save_products(outdir, flat, flat_logp, defs, names, data, model_flux_fn,
         f.write(txt)
     print(txt)
 
-    plot_corner(flat, defs, names, os.path.join(outdir, "corner_plot.png"))
-    plot_lightcurve(model_flux_fn, flat, flat_logp, defs, data,
-                    os.path.join(outdir, "lc_plot.png"),
-                    component_flux_fn=component_flux_fn, offset_base=offset_base)
+    def generate(label, fn):
+        try:
+            fn()
+        except Exception as exc:
+            if warning_list is not None:
+                warning_list.append(f"{label} generation failed: {exc}")
+
+    generate("Corner plot", lambda: plot_corner(
+        flat, defs, names, os.path.join(outdir, "corner_plot.png")))
     if with_ratio:
-        plot_lightcurve_with_ratio(
+        generate("Light-curve ratio plot", lambda: plot_lightcurve_with_ratio(
             model_flux_fn, flat, flat_logp, defs, data,
             os.path.join(outdir, "lc_ratio_plot.png"),
-            component_flux_fn=component_flux_fn, offset_base=offset_base)
+            component_flux_fn=component_flux_fn, offset_base=offset_base))
+    else:
+        generate("Light-curve plot", lambda: plot_lightcurve(
+            model_flux_fn, flat, flat_logp, defs, data,
+            os.path.join(outdir, "lc_plot.png"),
+            component_flux_fn=component_flux_fn, offset_base=offset_base))
     return metrics

@@ -1131,7 +1131,7 @@ backend/fitting/
 │   └── prior_configs/    # 216 种组合的默认先验与描述（JSON，唯一来源）
 └── jobs.py               # 单 worker 异步任务队列 + prepare_data 数据准备
 backend/fitting_store/    # 拟合产物：<transient_id>/<任务id>/{chain_record.h5, corner.png, lc_model.json, run.log}
-                          #   另有 metrics.txt / lc_plot.png / lc_ratio_plot.png
+                          #   另有 metrics.txt / lc_ratio_plot.png（历史任务还可能有 lc_plot.png）
 ```
 
 ### 6.5 光谱图 TNS 风格功能（v2.7 新增）
@@ -1681,13 +1681,17 @@ fs_inject + powerlaw_wing 8 种，可用 216 种，每种组合的先验模板�
 `<model>[_<jet>][_wind][_<extinction>]` 拼出，详见 §8.21）。
 
 每条先验形如 `{min, max, scale: log|linear|fixed}`，前端先验编辑器可逐条修改或固定；
+基础参数默认边界为 `E_iso=[1e52,1e54] erg`、`eps_B=[1e-3,0.1]`、
+`eps_e=[1e-2,0.5]`（对数先验），所有 216 个模板一致；
 采样设置含 `nsteps` / `nburn` / `top_k` / `npool` / `seed`（默认 20000 / 6000 / 10 / 4 /
 42，npool 上限 8；网页上请按数据量调小步数）。
 
 **数据准备**（`jobs.prepare_data()`）：
 
-- 优先取引擎改正产物（`flux_density_gextcor` 非空即用，单位 mJy——与 `gext_corr` 无关，
-  v2.40 起 flag 只描述录入权威值）；否则按原始值换算——AB 零点 `mag = 16.4 - 2.5·log10(f_mJy)`，Vega 系统先加 `vega2ab` 转 AB
+- 优先取引擎改正产物（`flux_density_gextcor` 非空即用，缺省时回退 `mag_gextcor`，与 `gext_corr` 无关，
+  v2.40 起 flag 只描述录入权威值）；`gext_corr=true` 时原始列本身就是已改正权威值；否则按原始值换算——AB 零点 `mag = 16.4 - 2.5·log10(f_mJy)`，Vega 系统先加 `vega2ab` 转 AB
+- 流量支持 mJy/uJy/Jy/cgs 与 `erg/cm2/s/keV`（后者乘 h=4.135667696e-18 keV·s 转 Fν）；
+  仅光学/紫外/红外窗口（1000 Å–1 mm）的未改正点触发银消警告，射电/X 射线不做尘埃改正也不误报
 - 频率按 `filters.wavelength` 由 Å 转 Hz（ν = c/λ）；不在 filters 表的波段尝试从波段名
   解析——射电频率标注（`'4.8GHz'` / `'250MHz'` 等，Hz–THz）直接换算，X 射线光子能量标注
   （`'10keV'` 等，eV–GeV）按 ν = E/h 换算；都无法解析的波段才跳过
@@ -1882,7 +1886,10 @@ TNS 对象网页执行同步：
   修复 bpl 置信带断点不连续 / sbpl 连接处奇异值 / fred 多模），samples 缺失回退
   param_cov 经数值 Jacobian 传播 σ(t) 的旧路径；前端点数预检同步放宽、
   退化拟合弹 toast 提示
-- 前端入口：详情页光变曲线标签下方「添加拟合」行（选 bpl/sbpl 时出现 tb∈[min,max] 预设范围输入）
+- 前端入口：详情页光变曲线标签下方「添加拟合」行（选 bpl/sbpl 时出现 tb∈[min,max] 预设范围输入）；
+  另有不调用后端的手工 power-law 参考线，输入 `t_ref / F_ref / α` 绘制
+  `Fν=F_ref·(t/t_ref)^(−α)`，拖动圆点同时调整参考时刻与归一化，拖动线条其他位置调整 α；
+  与经验拟合线共用列表、坐标变换、删除和 PNG 导出逻辑
 
 **距离模数**：`Transient.to_dict()` 新增 `distmod` 字段（astropy Planck18 宇宙学，
 `Planck18.distmod(z)`，无红移为 null），列表与详情 API 均返回。
@@ -2146,14 +2153,18 @@ Times/STIX/Noto Serif SC 回退链），轴线描边、网格弱化，覆盖详�
   的组合自动改走**自定义 MCMC 外壳**（`fitting/vegas_unified/custom_mcmc.py`，直接调
   `VegasAfterglow.Model` 构建似然、emcee 驱动，0.7·DEMove+0.3·DESnookerMove，
   线性流量 chi2 与 2.0.6 内置 Fitter 一致）；其余组合走内置 Fitter（按先验 JSON 的
-  `fit_engine` 分派）。注意自定义外壳情形只用单色流量密度数据。
+  `fit_engine` 分派）。注意自定义外壳情形只用单色流量密度数据。自定义模型求值与内置
+  Fitter 一样使用 `resolutions=None`，由 Model 按 FS/RS 模式选择默认数值网格，避免后处理
+  与拟合器的模型通量不一致。
 - **采样设置**含 `seed`（默认 42）；默认 nsteps/nburn = 20000/6000
   （与修改版工作区一致，网页上请按数据量调小）。
 - **产物**在 `fitting_store/<tid>/<job_id>/`：`chain_record.h5`（fitter 路径为 bilby
   格式，custom 路径为完整链+数据+配置，均可用 `custom_mcmc.load_chain_h5` 读回重画）、
   `corner.png`、`lc_model.json`（同 §8.14 前端契约）、以及 custom_mcmc 风格的
-  `metrics.txt` / `lc_plot.png`（错位分波段+成分虚线拆分）/ `lc_ratio_plot.png`
-  （+data/model 比值子图）；后三种的下载/查看通过
+  `metrics.txt` / `lc_ratio_plot.png`（错位分波段+成分虚线拆分+data/model 比值子图）。
+  新任务只生成带残差的一张光变图；角图、光变图分别隔离生成，单张失败只记 warning，
+  不丢弃已完成的拟合。历史任务若同时有 `lc_plot.png`，前端仍只优先显示 `lc_ratio_plot.png`，
+  仅在无残差图时回退旧图；下载/查看通过
   `/api/fitting/jobs/<id>/files/{metrics,lc_plot,lc_ratio}`。
 - 任务记录命名 `vegas_unified:<case>`（`BaseEngine.model_label()`，jobs.py 优先采用）。
 - 前端：配置卡为四个轴下拉（含中文标签）、当前组合的描述/实际拟合引擎/联合约束提示、

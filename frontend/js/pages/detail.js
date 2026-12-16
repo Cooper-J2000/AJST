@@ -332,6 +332,17 @@ export async function render(tid) {
                   <button class="sp-btn-ghost" onclick="addLCFit()"><i class="bi bi-plus-lg"></i> 添加</button>
                 </div>
                 <div id="lcFitList" class="mt-2 small"></div>
+              </div>
+              <!-- 手工 power-law 参考线：参数输入 + 图上拖动 -->
+              <div class="mt-2 border-top pt-2" id="lcPowerRefSection">
+                <div class="d-flex flex-wrap gap-1 align-items-center small">
+                  <span class="text-secondary me-1">power-law 参考线:</span>
+                  <input type="text" class="form-control form-control-sm" id="lcPowerTref" value="1000" title="参考时刻 t_ref（与当前图横轴同坐标系，秒）" style="width:100px;font-size:0.72rem">
+                  <input type="text" class="form-control form-control-sm" id="lcPowerFref" value="1" title="t_ref 处的流量密度 F_ref (mJy)" style="width:90px;font-size:0.72rem">
+                  <input type="text" class="form-control form-control-sm" id="lcPowerAlpha" value="1" title="衰减指数 α：Fν = F_ref × (t/t_ref)^(−α)" style="width:65px;font-size:0.72rem">
+                  <button class="sp-btn-ghost" onclick="addLCPowerRef()"><i class="bi bi-plus-lg"></i> 添加参考线</button>
+                  <span class="text-secondary ms-1">t_ref (s)、F_ref (mJy)、α；拖动圆点调整位置，拖动线条调整斜率</span>
+                </div>
               </div>` : ''}
             </div>
           </div>

@@ -26,6 +26,8 @@ _cancel_lock = threading.Lock()
 _FLUX_UNIT_TO_MJY = {
     'mjy': 1.0, 'ujy': 1e-3, 'jy': 1e3,
     'cgs': 1e26, 'erg/cm2/s/hz': 1e26, 'cgs(erg/cm2/s/hz)': 1e26,
+    # F_E [erg/cm2/s/keV] = F_nu / h; h = 4.135667696e-18 keV s
+    'erg/cm2/s/kev': 4.135667696e8,
 }
 # Time unit → s
 _TIME_UNIT_TO_S = {'s': 1.0, 'min': 60.0, 'hr': 3600.0, 'h': 3600.0,
@@ -57,7 +59,7 @@ def _parse_freq_band(band):
 # Data preparation
 
 def prepare_data(transient_id, selection=None):
-    "Fetch a source's fitting data from the Lightcurve table. Prefer the extinction-corrected column (flux_density_gextcor when gext_corr=true, in mJy), otherwise convert the raw flux_density (mag→mJy via the AB zeropoint 16.4; Vega magnitudes first add the Filter table's Vega2AB; mJy/uJy/Jy/cgs converted per unit). Upper-limit points follow the dataloader convention f=0, err=the upper-limit value; discard excluded; detected points with missing/zero errors skipped. selection (the optional user data selection): {'bands': [band names...], 'tmin': seconds|None, 'tmax': seconds|None, 'band_ranges': {波段: [tmin, tmax]} (fine time ranges, taking priority over the global tmin/tmax), 'exclude_ids': [lightcurve ids...], 't_ref_mjd': the reference epoch MJD|None (default = the source's T0; once set, all times take this epoch as zero, recomputed from the authoritative MJD column: t = (mjd − t_ref_mjd)×86400)}, default = unrestricted. Returns: {z, bands: [{band, nu, t[], f[], ferr[], weights[], is_ul[]}], warnings: [...], n_points}"
+    "Fetch a source's fitting data from the Lightcurve table. Prefer engine-generated extinction products whenever present (flux_density_gextcor, then mag_gextcor), independently of gext_corr. That flag only declares whether the authoritative input was already corrected; in that case the raw column is used as corrected data. Other raw fluxes are converted to mJy (mag→mJy via the AB zeropoint 16.4; Vega magnitudes first add the Filter table's Vega2AB; mJy/uJy/Jy/cgs and erg/cm2/s/keV converted per unit). Upper-limit points follow the dataloader convention f=0, err=the upper-limit value; discard excluded; detected points with missing/zero errors skipped. selection (the optional user data selection): {'bands': [band names...], 'tmin': seconds|None, 'tmax': seconds|None, 'band_ranges': {波段: [tmin, tmax]} (fine time ranges, taking priority over the global tmin/tmax), 'exclude_ids': [lightcurve ids...], 't_ref_mjd': the reference epoch MJD|None (default = the source's T0; once set, all times take this epoch as zero, recomputed from the authoritative MJD column: t = (mjd − t_ref_mjd)×86400)}, default = unrestricted. Returns: {z, bands: [{band, nu, t[], f[], ferr[], weights[], is_ul[]}], warnings: [...], n_points}"
     from models import t0_to_mjd
     selection = selection or {}
     sel_bands = set(selection.get('bands') or []) or None
@@ -90,7 +92,7 @@ def prepare_data(transient_id, selection=None):
         bands = {}  # band -> accumulated dict
         skip_no_filter, skip_bad_t, skip_bad_flux, skip_no_err = set(), 0, 0, 0
         skip_no_vega2ab = set()  # Vega-magnitude bands missing conversion coefficients
-        n_gext, n_raw = 0, 0  # Corrected/uncorrected point-count statistics
+        n_gext, n_raw = 0, 0  # Corrected / uncorrected optical point counts
         n_sel_skip = 0        # Points excluded by the user's data selection
 
         for lc in rows:
@@ -128,10 +130,17 @@ def prepare_data(transient_id, selection=None):
             if (eff_tmin is not None and t_s < eff_tmin) or (eff_tmax is not None and t_s > eff_tmax):
                 n_sel_skip += 1
                 continue
-            # Flux → mJy: the extinction-corrected column first
-            if lc.gext_corr and lc.flux_density_gextcor is not None:
+            # Flux → mJy: engine correction products take precedence regardless of
+            # gext_corr; that flag describes the authoritative input, not whether
+            # this catalog has computed derived products.
+            if lc.flux_density_gextcor is not None:
                 f_mjy = lc.flux_density_gextcor
                 ferr_mjy = lc.flux_density_gextcor_err
+                n_gext += 1
+            elif lc.mag_gextcor is not None:
+                f_mjy = 10.0 ** ((16.4 - lc.mag_gextcor) / 2.5)
+                ferr_mjy = ((_LN10 / 2.5) * f_mjy * lc.mag_gextcor_err
+                            if lc.mag_gextcor_err and lc.mag_gextcor_err > 0 else None)
                 n_gext += 1
             else:
                 conv = _raw_to_mjy(lc, filt, skip_no_vega2ab)
@@ -139,7 +148,17 @@ def prepare_data(transient_id, selection=None):
                     skip_bad_flux += 1
                     continue
                 f_mjy, ferr_mjy = conv
-                n_raw += 1
+                if lc.gext_corr:
+                    n_gext += 1
+                else:
+                    # Dust correction applies only to the optical/UV/IR window;
+                    # radio and X-ray points are usable as-is and must not trigger
+                    # a misleading "uncorrected" warning.
+                    wavelength = (filt.wavelength if filt is not None else None)
+                    if wavelength is None and nu:
+                        wavelength = _C_AA_PER_S / nu
+                    if wavelength is not None and 1000.0 <= wavelength <= 1.0e7:
+                        n_raw += 1
 
             if lc.upperlimit:
                 # Upper-limit points: f=0, err=the upper-limit flux itself

@@ -613,6 +613,9 @@ Loading jobs...	加载任务...
 Loading light-curve data...	加载光变数据...
 Loading engine configuration...	加载引擎配置...
 Fit jobs	拟合任务
+Corner plot generation failed: {…}	角图生成失败：{…}
+Light-curve ratio plot generation failed: {…}	带残差光变图生成失败：{…}
+Light-curve plot generation failed: {…}	光变图生成失败：{…}
 Fit configuration	拟合配置
 Data selection	数据选取
 Reset selection	重置选取
