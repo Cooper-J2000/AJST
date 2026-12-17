@@ -25,6 +25,7 @@ export function toMJy(value, unit) {
   switch (unit) {
     case 'mJy': return value;
     case 'uJy': return value * 1e-3;
+    case 'nJy': return value * 1e-6;
     case 'Jy':  return value * 1e3;
     case 'cgs': case 'erg/cm2/s/Hz': case 'cgs(erg/cm2/s/Hz)': return value * 1e26;
     // 每 keV 流量密度 → 每 Hz：F_ν = F_E·h（h=4.1357e-18 keV/Hz），再 ×1e26 到 mJy

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -159,7 +160,8 @@ def parse_float(val):
     if val is None or val == '':
         return None
     try:
-        return float(val)
+        number = float(val)
+        return number if math.isfinite(number) else None
     except (ValueError, TypeError):
         return None
 
@@ -419,7 +421,7 @@ def import_one_lightcurve(sess, tid):
                             if lc.time is not None: lc.time *= factor
                             if lc.time_err is not None: lc.time_err *= factor
                         lc.time_unit = 's'
-                # Flux/magnitudes keep their original values and units (mag/uJy/Jy/cgs/mJy ingested as-is);
+                # Flux/magnitudes keep their original values and units (mag/uJy/nJy/Jy/cgs/mJy ingested as-is);
                 # mJy is uniformly written into the flux_density_gextcor column after Galactic extinction correction
                 # The authoritative MJD time column: when the CSV has no mjd column, backfill from time + T0 (blank without T0)
                 if lc.mjd is None and t0_mjd is not None and lc.time is not None:
@@ -641,7 +643,7 @@ def dump_filters(sess):
     print(f'  [OK] Filters dumped: {len(out)} entries')
 
 
-def from_dump(sess, prune=False, prune_force=False):
+def from_dump(sess, prune=False, prune_force=False, transient_ids=None):
     "Export the database's current content back to catadata/ files. After export, run a consistency check: report orphan files (source no longer in the database) and stale CSVs (0 points in the database but rows in the file). With prune=True, move them to backups/dump_prune_<time>/ (reversible); when the orphan count exceeds the safety threshold and prune_force was not given, refuse to prune and exit with code 2."
     import csv as csv_mod
     import io
@@ -649,10 +651,14 @@ def from_dump(sess, prune=False, prune_force=False):
     os.makedirs(INFO_DIR, exist_ok=True)
     os.makedirs(LC_DIR, exist_ok=True)
 
-    dump_filters(sess)
-    dump_tags(sess)
+    if not transient_ids:
+        dump_filters(sess)
+        dump_tags(sess)
 
-    transients = sess.query(Transient).order_by(Transient.id).all()
+    transients_query = sess.query(Transient).order_by(Transient.id)
+    if transient_ids:
+        transients_query = transients_query.filter(Transient.id.in_(transient_ids))
+    transients = transients_query.all()
     n_info = 0
     n_lc = 0
     empty_ids = set()
@@ -730,8 +736,14 @@ def from_dump(sess, prune=False, prune_force=False):
                 'telescope', 'instrument', 'reference', 'comment',
                 'source',
             ]
-            with open(os.path.join(LC_DIR, f'{t.id}.csv'), 'w', newline='') as f:
-                writer = csv_mod.writer(f)
+            lc_path = os.path.join(LC_DIR, f'{t.id}.csv')
+            lineterminator = '\n'
+            if os.path.exists(lc_path):
+                with open(lc_path, 'rb') as old_file:
+                    if b'\r\n' in old_file.read(65536):
+                        lineterminator = '\r\n'
+            with open(lc_path, 'w', newline='') as f:
+                writer = csv_mod.writer(f, lineterminator=lineterminator)
                 writer.writerow(fields)
                 for lc in lcs:
                     row = []
@@ -750,7 +762,7 @@ def from_dump(sess, prune=False, prune_force=False):
 
 
     # Consistency check (always reported; cleanup requires explicit --prune)
-    db_ids = {t.id for t in transients}
+    db_ids = {r[0] for r in sess.query(Transient.id).all()}
     info_files, lc_files = list_data_files()
     orphan_info, orphan_lc = find_orphan_files(db_ids, info_files, lc_files)
     stale_lc = find_stale_lc_files(empty_ids, lc_files)
@@ -845,7 +857,8 @@ def main():
         # dump is a pure export: it must be handled and returned first, never running import first (otherwise the
         # older file content would overwrite newer data in the database, e.g. filter extra_data)
         if args.dump:
-            from_dump(sess, prune=args.prune, prune_force=args.prune_force)
+            from_dump(sess, prune=args.prune, prune_force=args.prune_force,
+                      transient_ids=args.transient)
             return
 
         # Filters (in incremental mode, check whether the DB has them; import from the file only if absent)

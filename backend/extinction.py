@@ -1,4 +1,4 @@
-"Galactic extinction correction (optical bands). Data pipeline (for each light-curve data point, following catadata/galaxy_extinction.py's description): 1. The database's flux_density stores the **raw value**: magnitudes (flux_density_unit=mag) are used directly, while flux densities (mJy/uJy/Jy/cgs) are first converted to magnitudes via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy) 2. If mag_system == 'Vega': AB magnitude = observed magnitude + vega2ab (the filter table) 3. Query the CSFD(2023) dust map for E(B-V), with Av = Rv·E(B-V) (Rv fixed at 3.1), and use the Pei (1992) extinction curve to compute the band's extinction A_λ = Av · P92(λ) 4. Corrected AB magnitude = AB magnitude − A_λ (written into mag_gextcor) 5. Convert the corrected AB magnitude to mJy: flux = 3.631 × 10^(6 - mag/2.5) (written into flux_density_gextcor for downstream features such as afterglow fitting to use uniformly) Error propagation: σ_mag = (2.5/ln10) · σ_flux / flux (adding a constant does not change the magnitude error) σ_flux = (ln10/2.5) · flux · σ_mag Dependencies (installed in the burst_advocate conda environment): astropy, dustmaps(CSFD), dust_extinction(P92). Before first use, the CSFD dust map needs dustmaps.csfd.fetch() (already done on this machine)."
+"Galactic extinction correction (optical bands). Data pipeline (for each light-curve data point, following catadata/galaxy_extinction.py's description): 1. The database's flux_density stores the **raw value**: magnitudes (flux_density_unit=mag) are used directly, while flux densities (mJy/uJy/nJy/Jy/cgs) are first converted to magnitudes via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy) 2. If mag_system == 'Vega': AB magnitude = observed magnitude + vega2ab (the filter table) 3. Query the CSFD(2023) dust map for E(B-V), with Av = Rv·E(B-V) (Rv fixed at 3.1), and use the Pei (1992) extinction curve to compute the band's extinction A_λ = Av · P92(λ) 4. Corrected AB magnitude = AB magnitude − A_λ (written into mag_gextcor) 5. Convert the corrected AB magnitude to mJy: flux = 3.631 × 10^(6 - mag/2.5) (written into flux_density_gextcor for downstream features such as afterglow fitting to use uniformly) Error propagation: σ_mag = (2.5/ln10) · σ_flux / flux (adding a constant does not change the magnitude error) σ_flux = (ln10/2.5) · flux · σ_mag Dependencies (installed in the burst_advocate conda environment): astropy, dustmaps(CSFD), dust_extinction(P92). Before first use, the CSFD dust map needs dustmaps.csfd.fetch() (already done on this machine)."
 import math
 
 from sqlalchemy import select, or_
@@ -8,7 +8,7 @@ LN10 = math.log(10)
 
 # The flux unit → mJy conversion factor
 FLUX_UNIT_TO_MJY = {
-    'mjy': 1.0, 'ujy': 1e-3, 'jy': 1e3,
+    'mjy': 1.0, 'ujy': 1e-3, 'njy': 1e-6, 'jy': 1e3,
     'cgs': 1e26, 'erg/cm2/s/hz': 1e26, 'cgs(erg/cm2/s/hz)': 1e26,
 }
 MAG_UNITS = ('mag', 'magnitude')
@@ -173,7 +173,7 @@ def _optical_alambda(wavelength, ebv, coeff=None):
 # Single-point correction
 
 def obs_mag(lc):
-    'Derive observed magnitude and error from the raw data. Magnitude data (mag/magnitude) → use the original value directly (the original magnitude system is recorded in mag_system). Flux data (mJy/uJy/Jy/cgs) → convert via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy). Returns (mag, mag_err); returns None when unprocessable (unknown unit / non-positive flux).'
+    'Derive observed magnitude and error from the raw data. Magnitude data (mag/magnitude) → use the original value directly (the original magnitude system is recorded in mag_system). Flux data (mJy/uJy/nJy/Jy/cgs) → convert via the AB zeropoint: mag = 16.4 - 2.5·log10(f_mJy). Returns (mag, mag_err); returns None when unprocessable (unknown unit / non-positive flux).'
     if lc.flux_density is None:
         return None
     unit = (lc.flux_density_unit or '').lower().strip()

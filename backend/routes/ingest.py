@@ -8,10 +8,18 @@ from flask import Blueprint, current_app, request, jsonify
 
 from app import get_session
 from models import Transient, Lightcurve, FilterDef
-from routes.lightcurves import _apply_lc_fields
+from routes.lightcurves import _apply_lc_fields, _lc_exact_key
 import extinction
 
 ingest_bp = Blueprint('ingest', __name__)
+
+
+def _ingest_action(bucket, lc):
+    if any(_lc_exact_key(old) == _lc_exact_key(lc) for old in bucket):
+        return 'skip'
+    if any(old.mjd == lc.mjd for old in bucket):
+        return 'conflict'
+    return 'insert'
 
 
 def ang_dist(ra1, dec1, ra2, dec2):
@@ -141,20 +149,6 @@ def _normalize_band(band, known_ids):
     return b, f"band '{b}' not in filters table"
 
 
-# Point-level dedup (tolerance follows grbsn_photometry_import.py:72-79's standard, per design doc §6 decision 4)
-def _is_duplicate(bucket, t_sec, mag, upperlimit):
-    'bucket: [(time, mag, upperlimit)]. Upper-limit points compare by time only.'
-    tol_t = max(10.0, 1e-4 * abs(t_sec))
-    for (t0, m0, ul0) in bucket:
-        if abs(t0 - t_sec) >= tol_t:
-            continue
-        if upperlimit:
-            return True                      # Upper-limit points compare by time only
-        if not ul0 and m0 is not None and abs(m0 - mag) < 0.03:
-            return True
-    return False
-
-
 def _parse_t0(value):
     'ISO string → naive UTC datetime; returns None when invalid'
     if value is None:
@@ -231,14 +225,14 @@ def photometry():
 
         # 3. Process point by point (a single transaction; any point's validation failure rolls back the whole batch)
         known_ids = {r[0] for r in sess.query(FilterDef.id).all()}
-        # The dedup buckets of existing points: band -> [(time, mag, upperlimit)]
         buckets = {}
         for lc in sess.query(Lightcurve).filter(
                 Lightcurve.transient_id == transient.id).all():
-            buckets.setdefault(lc.band, []).append((lc.time, lc.flux_density, lc.upperlimit))
+            buckets.setdefault(lc.band, []).append(lc)
 
         inserted, skipped = [], 0
         warnings = []
+        conflicts = []
         for i, p in enumerate(points):
             if not isinstance(p, dict):
                 sess.rollback()
@@ -270,15 +264,11 @@ def photometry():
             value = limiting_mag if upperlimit else mag
             try:
                 value = float(value)
+                if not math.isfinite(value):
+                    raise ValueError
             except (TypeError, ValueError):
                 sess.rollback()
                 return {'error': f'points[{i}]: mag/limiting_mag invalid'}, 400
-
-            # Point-level dedup: within the same (transient_id, band) bucket
-            bucket = buckets.setdefault(band, [])
-            if _is_duplicate(bucket, t_sec, value, upperlimit):
-                skipped += 1
-                continue
 
             lc = Lightcurve(transient_id=transient.id)
             fields = {
@@ -298,11 +288,34 @@ def photometry():
                 if p.get(f):
                     fields[f] = p[f]
             _apply_lc_fields(lc, fields)
+
+            bucket = buckets.setdefault(band, [])
+            action = _ingest_action(bucket, lc)
+            if action == 'skip':
+                skipped += 1
+                continue
+            same_epoch = [old for old in bucket if old.mjd == lc.mjd]
+            if action == 'conflict':
+                conflicts.append({
+                    'index': i, 'mjd': mjd, 'band': band,
+                    'existing_ids': [old.id for old in same_epoch if old.id is not None],
+                    'reason': 'same MJD but different measurement fields',
+                })
+                continue
+
             lc.source = str(body.get('source') or 'ingest-api')  # The data source: the ingest channel
             sess.add(lc)
             sess.flush()
-            bucket.append((t_sec, value, upperlimit))
+            bucket.append(lc)
             inserted.append(lc)
+
+        if conflicts:
+            sess.rollback()
+            return jsonify({
+                'error': 'photometry conflicts require review',
+                'transient_id': transient.id,
+                'conflicts': conflicts,
+            }), 409
 
         # 4. Extinction recompute (exceptions only log a warning, never rolling back the ingestion)
         for lc in inserted:

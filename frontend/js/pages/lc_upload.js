@@ -119,7 +119,7 @@ function splitLine(line, delim) {
 }
 
 function isNumericCell(s) {
-  return s !== '' && !isNaN(Number(s));
+  return s !== '' && Number.isFinite(Number(s));
 }
 
 // 解析文本 → { columns, rows, hasHeader }
@@ -417,7 +417,7 @@ function buildRecords(mapping) {
           if (f.required) { rowErr = `${f.key} 为空`; break; }
           rec[f.key] = null;
         } else {
-          const num = parseFloat(val);
+          const num = Number(val);
           if (!isFinite(num)) {
             if (f.required) { rowErr = `${f.key}="${val}" 不是数值`; break; }
             rec[f.key] = null;

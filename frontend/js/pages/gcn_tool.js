@@ -283,7 +283,7 @@ export async function render() {
               <div class="col-md-3">
                 <label class="form-label small mb-0">流量单位</label>
                 <select class="form-select form-select-sm" id="gcnObsFluxUnit">
-                  <option value="mJy" selected>mJy</option><option value="uJy">uJy</option>
+                  <option value="mJy" selected>mJy</option><option value="uJy">uJy</option><option value="nJy">nJy</option>
                   <option value="Jy">Jy</option><option value="cgs(erg/cm2/s/Hz)">cgs(erg/cm2/s/Hz)</option>
                 </select>
               </div>

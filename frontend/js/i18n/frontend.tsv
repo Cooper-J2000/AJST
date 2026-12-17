@@ -332,6 +332,9 @@ t_ref 与 F_ref 必须为正值	t_ref and F_ref must be positive
 time since 基准 (day)	time since reference (day)
 波段:	Band:
 显示上限点	Show upper-limit points
+显示丢弃点	Show discarded points
+是否显示已标记丢弃的数据点（灰色叉号；上限仍显示为倒三角）；默认不显示，丢弃点始终不参与拟合	Whether to show discarded data points (grey crosses; upper limits remain inverted triangles); hidden by default, and discarded points never take part in fitting.
+已丢弃	Discarded
 绘制[${…}, ${…}]s	Draw [${…}, ${…}] s
 ${…} · ${…} · 拟合[${…}, ${…}]s${…} · ${…} · N=${…}	${…} · ${…} · fit [${…}, ${…}] s${…} · ${…} · N=${…}
 删除该拟合	Delete this fit
@@ -372,6 +375,10 @@ Gext_corr：录入权威值是否已做银河系消光改正。Y=已改正（原
 银消改正后星等误差（引擎改正产物）	Magnitude uncertainty after Galactic extinction correction (engine correction product)
 银消改正后流量 mJy（引擎改正产物，仅算过的行有值）	Flux in mJy after Galactic extinction correction (engine correction product; only computed rows have a value)
 银消改正后流量误差（引擎改正产物）	Flux uncertainty after Galactic extinction correction (engine correction product)
+银消改正后星等误差（引擎改正产物）；完整值 ${…}	Magnitude uncertainty after Galactic extinction correction (engine correction product); full value ${…}
+银消改正后流量 mJy（引擎改正产物，仅算过的行有值）；完整值 ${…}	Flux in mJy after Galactic extinction correction (engine correction product; only computed rows have a value); full value ${…}
+银消改正后流量误差（引擎改正产物）；完整值 ${…}	Flux uncertainty after Galactic extinction correction (engine correction product); full value ${…}
+数值格式无效: ${…}（支持科学计数法，如 2.72e-4）	Invalid numeric value: ${…} (scientific notation is supported, e.g. 2.72e-4)
 对该数据点执行银消改正	Run Galactic extinction correction on this data point
 恢复该点	Restore this point
 扣点（标记丢弃）	Drop point (mark as discard)
@@ -2211,7 +2218,7 @@ ${…} 已软删（文件在 .trash）	${…} soft-deleted (file in .trash)
 事件 ID *	Event ID *
 切换语言将刷新页面，抠图取数的未保存工作会丢失，继续？	Switching the language reloads the page and discards unsaved digitizer work. Continue?
 Kilonova（千新星，双致密星并合 r-过程余辉）	Kilonova (r-process afterglow of a compact-binary merger)
-Orphan GRB Afterglow（无高能触发的 GRB 余辉）	Orphan GRB Afterglow (GRB afterglow without a high-energy trigger)
+Orphan GRB Afterglow（无已接受成协高能触发的 GRB 余辉；独立发现历史另记 comment）	Orphan GRB Afterglow (GRB afterglow with no accepted associated high-energy trigger; independent-discovery history is recorded in the comment)
 Detected by Fermi-LAT（Fermi LAT 有探测）	Detected by Fermi-LAT
 SN Ia（热核爆炸，无 H/He，有 Si II）	SN Ia (thermonuclear explosion; no H/He; Si II present)
 SN Ib（剥离包层、无 H、有 He）	SN Ib (stripped envelope; no H; He present)

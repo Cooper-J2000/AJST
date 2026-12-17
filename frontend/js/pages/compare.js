@@ -4,7 +4,7 @@ import { getTransientMeta, getLightcurves, getFilters, compareTmplib, showToast 
 import { dragRectPlugin, attachDragZoom } from '../dragzoom.js';
 import { chartColors, academicFonts } from '../theme.js';
 import { ensureFilterCache, mJyToMagAB, pointToMJy } from '../bands.js';
-import { esc, minOf, maxOf } from '../utils.js';
+import { esc, minOf, maxOf, fmtMeasurement } from '../utils.js';
 import { createYErrBarPlugin } from '../chart_plugins.js';
 import { t0ToMJD, parseRefEpoch } from './detail_lcchart.js';
 import { tplMuCardHTML, bindTplPanel, tplDatasets, tplHasCustomRef, tplRenderSidecars, tplNeedsZeroDisclosure, tplSetYMode } from './compare_template.js';
@@ -595,7 +595,8 @@ function renderCompareChart() {
             const errMag = !isUL && err != null && err > 0 ? (2.5 / Math.LN10) * err / y : null;
             return { x, y: mJyToMagAB(y) - meta.dm, err: errMag, tObs, clipped };
           }
-          return { x, y, err: isUL ? null : err, tObs, clipped };
+          return { x, y, err: isUL ? null : err, tObs, clipped,
+            rawValue: p.flux_density, rawErr: p.flux_density_err, rawUnit: p.flux_density_unit };
         }).filter(d => d && isFinite(d.x) && isFinite(d.y));
         if (pts.length > 0) {
           datasets.push({
@@ -646,7 +647,7 @@ function renderCompareChart() {
         // 自定义基准下线性轴的 x 可为负（基准前的点）；log 轴仍只取正值
         if (isFinite(p.x) && (p.x > 0 || (anyRef && xType !== 'logarithmic'))) allX.push(p.x);
         // 绝对星等/K 改正模式 y 可为负（线性轴）；流量模式仅取正值（log 轴）
-        if (magLike ? isFinite(p.y) : (isFinite(p.y) && p.y > 0)) allY.push(p.y);
+        if (magLike ? isFinite(p.y) : (isFinite(p.y) && p.y > 0 && !p.clipped)) allY.push(p.y);
       });
     });
     if (mode === 'x') {
@@ -665,7 +666,7 @@ function renderCompareChart() {
       if (cmpAxisRange.xmax != null) r.max = cmpAxisRange.xmax;
       return r;
     } else {
-      if (allY.length === 0) return magLike ? { min: -30, max: -10 } : { min: 1e-13, max: 1 };
+      if (allY.length === 0) return magLike ? { min: -30, max: -10 } : { min: 1e-6, max: 1 };
       const mn = minOf(allY), mx = maxOf(allY);
       const r = magLike
         ? { min: mn - Math.max(0.3, (mx - mn) * 0.08), max: mx + Math.max(0.3, (mx - mn) * 0.08) }
@@ -696,7 +697,9 @@ function renderCompareChart() {
                 : `t=${sciFmt(p.x)}s`;
               const yTxt = magLike
                 ? `M=${p.y.toFixed(2)}${raw.err != null ? `±${raw.err.toFixed(2)}` : ''}`
-                : `${sciFmt(p.y)}${raw.err != null ? `±${sciFmt(raw.err)}` : ''} mJy (AB=${mJyToMagAB(p.y).toFixed(2)})${raw.clipped ? ' [原始值≤0，已截断]' : ''}`;
+                : (raw.clipped
+                  ? `${fmtMeasurement(raw.rawValue)}${raw.rawErr != null ? ` ±${fmtMeasurement(raw.rawErr)}` : ''} ${raw.rawUnit} (AB —) [原始值≤0，已截断]`
+                  : `${fmtMeasurement(p.y)}${raw.err != null ? `±${fmtMeasurement(raw.err)}` : ''} mJy (AB=${mJyToMagAB(p.y).toFixed(2)})`);
               return `${ctx.dataset.label}: ${tTxt}, ${yTxt}`;
             },
           },

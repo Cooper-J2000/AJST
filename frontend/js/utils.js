@@ -15,6 +15,15 @@ export function fmtNum(v, digits) {
   return Number(v).toFixed(digits);
 }
 
+// 测光值/误差：三位有效数字；极小或极大值用科学计数法，避免非零值显示成 0.000
+export function fmtMeasurement(v, digits = 3, significant = 3) {
+  if (v == null || !isFinite(v)) return '-';
+  const n = Number(v);
+  const a = Math.abs(n);
+  if (a !== 0 && (a < 0.01 || a >= 1e4)) return n.toExponential(significant - 1);
+  return n.toFixed(digits);
+}
+
 // 外链 URL 校验：仅允许 http/https，其余（javascript: 等）回退 '#'
 export function safeUrl(u) {
   if (u == null) return '#';

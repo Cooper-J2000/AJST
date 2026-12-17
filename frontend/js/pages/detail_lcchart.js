@@ -7,8 +7,9 @@ import { fitLightcurveModel, getSpectrum } from '../api.js';
 import { dragRectPlugin, attachDragZoom } from '../dragzoom.js';
 import { chartColors, ACADEMIC_FONT, academicFonts, CHART_LIGHT, CHART_DARK, getTheme } from '../theme.js';
 import { mJyToMagAB, sortBandsByFreq, pointToMJy, LOG_AXIS_FLOOR } from '../bands.js';
-import { esc, escAttr, sciFormat, sciTick, sci3, sig3, minOf, maxOf } from '../utils.js';
+import { esc, escAttr, sciFormat, sciTick, sci3, sig3, minOf, maxOf, fmtMeasurement } from '../utils.js';
 import { createYErrBarPlugin } from '../chart_plugins.js';
+import { t } from '../i18n/index.js';
 
 let lcChartInstance = null;
 const lcChartHolder = { chart: null };  // 框选缩放用的当前图表引用
@@ -39,6 +40,8 @@ let _lcShowSpec = false;
 let lcBandVisible = {};  // band → bool
 // ─── 上限点显示开关（#lcBandPanel 勾选，默认显示；与波段勾选取交集） ───
 let _lcShowUL = true;
+// ─── 丢弃点显示开关（默认隐藏；显示后也不参与拟合） ───
+let _lcShowDiscarded = false;
 // ─── 光变图顶部副轴配置（null = 不画） ───
 let _lcTopAxis = null;   // { mode: 'day'|'mjd' }
 let _lcTopAxisSuppress = false;  // 复制合成时插件暂停绘制（副轴改画在离屏插入带）
@@ -116,6 +119,7 @@ export function resetLCChart() {
   lcAxisRange = { xmin: null, xmax: null, ymin: null, ymax: null };
   lcBandVisible = {};
   _lcShowUL = true;
+  _lcShowDiscarded = false;
   lcShowErr = true;
   _lcShowNow = false;
   _lcZfac = 1;
@@ -717,9 +721,10 @@ function applyBandVisibility() {
   if (!chart) return;
   chart.data.datasets.forEach((ds, i) => {
     if (ds._isFit || ds._band == null) return;
-    // 波段勾选与「显示上限点」取交集：上限点数据集受两个开关共同控制
+    // 波段、上限与丢弃开关取交集；丢弃点只在显式勾选后出现
     let vis = lcBandVisible[ds._band] !== false;
     if (ds._isUpperLimit && !_lcShowUL) vis = false;
+    if (ds._isDiscard && !_lcShowDiscarded) vis = false;
     chart.setDatasetVisibility(i, vis);
   });
   chart.update();
@@ -738,9 +743,13 @@ function buildBandPanel(sortedBands, spectralColors) {
   }).join('') + `
     <button class="sp-btn-ghost py-0 px-1" id="lcBandAll">全选</button>
     <button class="sp-btn-ghost py-0 px-1" id="lcBandNone">全不选</button>
-    <span class="form-check form-check-inline mb-0 ms-2 border-start ps-2 d-inline-flex align-items-center" title="是否在图上显示上限点（倒三角）；取消勾选只显示探测点">
+    <span class="form-check form-check-inline mb-0 ms-2 d-inline-flex align-items-center" title="是否在图上显示上限点（倒三角）；取消勾选只显示探测点">
       <input class="form-check-input mt-0" type="checkbox" id="lcShowUL" ${_lcShowUL ? 'checked' : ''}>
       <label class="form-check-label" for="lcShowUL">显示上限点</label>
+    </span>
+    <span class="form-check form-check-inline mb-0 d-inline-flex align-items-center" title="是否显示已标记丢弃的数据点（灰色叉号；上限仍显示为倒三角）；默认不显示，丢弃点始终不参与拟合">
+      <input class="form-check-input mt-0" type="checkbox" id="lcShowDiscarded" ${_lcShowDiscarded ? 'checked' : ''}>
+      <label class="form-check-label" for="lcShowDiscarded">显示丢弃点</label>
     </span>`;
   el.querySelectorAll('.lc-band-chk').forEach(chk => {
     chk.addEventListener('change', () => {
@@ -760,6 +769,10 @@ function buildBandPanel(sortedBands, spectralColors) {
   });
   document.getElementById('lcShowUL')?.addEventListener('change', (e) => {
     _lcShowUL = e.target.checked;
+    applyBandVisibility();
+  });
+  document.getElementById('lcShowDiscarded')?.addEventListener('change', (e) => {
+    _lcShowDiscarded = e.target.checked;
     applyBandVisibility();
   });
 }
@@ -1038,7 +1051,7 @@ export function wireLCChartGlobals(bands, bandNames, spectralColors) {
       .filter(p => !p.discard && !p.upperlimit)
       .map(p => {
         const m = pointToMJy(p, useGext);
-        return m ? { t: p.time, f: m.y, ferr: m.err } : null;
+        return m && !m.clipped ? { t: p.time, f: m.y, ferr: m.err } : null;
       })
       .filter(d => d && d.t > 0 && d.f > 0
         && (isNaN(tminIn) || d.t >= tminIn)
@@ -1441,8 +1454,8 @@ function buildLCChart(bands, bandNames, spectralColors) {
   for (const band of sortedBands) {
     const pts = bands[band];
     const color = spectralColors[band] || '#58a6ff';
-    const detections = pts.filter(p => !p.upperlimit);
-    const upperLimits = pts.filter(p => p.upperlimit);
+    const detections = pts.filter(p => !p.discard && !p.upperlimit);
+    const upperLimits = pts.filter(p => !p.discard && p.upperlimit);
 
     // ── 探测点（带误差条） ──
     if (detections.length > 0) {
@@ -1460,7 +1473,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
       if (vals.length > 0) {
         datasets.push({
           label: band,
-          data: vals.map(d => ({ x: d.x, y: d.y })),
+          data: vals.map(d => ({ x: d.x, y: d.y, clipped: d.clipped })),
           backgroundColor: color,
           borderColor: color,
           pointBackgroundColor: color,
@@ -1472,6 +1485,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
           _errorValues: vals.map(d => d.err),
           _timeErrValues: vals.map(d => d.terr),
           _clippedFlags: vals.map(d => d.clipped),
+          _rawPoints: vals.map(d => d.raw),
           _telescope: vals.map(d => d.raw.telescope || null),
           _isUpperLimit: false,
           _band: band,
@@ -1493,7 +1507,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
       if (uv.length > 0) {
         datasets.push({
           label: `${band} ↑`,
-          data: uv.map(d => ({ x: d.x, y: d.y })),
+          data: uv.map(d => ({ x: d.x, y: d.y, clipped: d.clipped })),
           backgroundColor: color,
           borderColor: color,
           pointBackgroundColor: color,
@@ -1504,12 +1518,53 @@ function buildLCChart(bands, bandNames, spectralColors) {
           pointRadius: 5,
           pointRotation: 180,
           _errorValues: [],
+          _clippedFlags: uv.map(d => d.clipped),
+          _rawPoints: uv.map(d => d.raw),
           _telescope: uv.map(d => d.raw.telescope || null),
           _isUpperLimit: true,
           _band: band,
         });
       }
     }
+  }
+
+  // 丢弃点使用独立数据集，默认由图头开关隐藏；灰色叉号/倒三角与有效点区分
+  for (const band of sortedBands) {
+    const appendDiscarded = (points, isUpperLimit) => {
+      const vals = points.map(p => {
+        const m = pointToMJy(p, useGext);
+        if (!m) return null;
+        const x = toX(p);
+        if (x == null) return null;
+        const terr = (p.time_err != null && p.time_err > 0) ? p.time_err / zfac : null;
+        return { x, y: toY(m.y), err: toYerr(m.y, m.err), terr, raw: p, clipped: m.clipped };
+      }).filter(d => d && isFinite(d.x) && isFinite(d.y) && !(absMag && d.clipped));
+      if (!vals.length) return;
+      datasets.push({
+        label: `${band}${isUpperLimit ? ' ↑' : ''} ×`,
+        data: vals.map(d => ({ x: d.x, y: d.y, clipped: d.clipped })),
+        backgroundColor: '#8b949e',
+        borderColor: '#8b949e',
+        pointBackgroundColor: '#8b949e',
+        pointBorderColor: '#8b949e',
+        showLine: false,
+        clip: true,
+        pointStyle: isUpperLimit ? 'triangle' : 'crossRot',
+        pointRadius: 5,
+        pointHoverRadius: 6,
+        pointRotation: isUpperLimit ? 180 : 0,
+        _errorValues: isUpperLimit ? [] : vals.map(d => d.err),
+        _timeErrValues: isUpperLimit ? [] : vals.map(d => d.terr),
+        _clippedFlags: vals.map(d => d.clipped),
+        _rawPoints: vals.map(d => d.raw),
+        _telescope: vals.map(d => d.raw.telescope || null),
+        _isUpperLimit: isUpperLimit,
+        _isDiscard: true,
+        _band: band,
+      });
+    };
+    appendDiscarded(bands[band].filter(p => p.discard && !p.upperlimit), false);
+    appendDiscarded(bands[band].filter(p => p.discard && p.upperlimit), true);
   }
 
   // ── 叠加拟合曲线（虚线，按绘制范围 ~120 点；order 保证画在最上层） ──
@@ -1585,7 +1640,7 @@ function buildLCChart(bands, bandNames, spectralColors) {
         // 自定义基准下线性轴的 x 可为负（基准前的点）；log 轴仍只取正值
         if (isFinite(p.x) && (p.x > 0 || (useRefX && xType !== 'logarithmic'))) allX.push(p.x);
         // 绝对星等模式 y 可为负（线性轴）；流量模式仅取正值（log 轴）
-        if (absMag ? isFinite(p.y) : (isFinite(p.y) && p.y > 0)) allY.push(p.y);
+        if (absMag ? isFinite(p.y) : (isFinite(p.y) && p.y > 0 && !p.clipped)) allY.push(p.y);
       });
     });
     if (mode === 'x') {
@@ -1647,12 +1702,20 @@ function buildLCChart(bands, bandNames, spectralColors) {
               if (ds._isFit) return ds.label;
               const err = ds._errorValues ? ds._errorValues[ctx.dataIndex] : null;
               const tTxt = restFrame ? `t/(1+z)=${sciFormat(p.x)}s` : `t=${sciFormat(p.x)}s`;
-              let txt = absMag
-                ? `${tTxt}, M=${p.y.toFixed(2)}`
-                : `${tTxt}, ${sciFormat(p.y)} mJy (AB ${mJyToMagAB(p.y).toFixed(2)})`;
-              if (err != null && err > 0) txt += ` ±${absMag ? err.toFixed(2) : sciFormat(err)}`;
-              if (ds._clippedFlags && ds._clippedFlags[ctx.dataIndex]) txt += ' [原始值≤0，已截断]';
+              const clipped = ds._clippedFlags && ds._clippedFlags[ctx.dataIndex];
+              let txt;
+              if (clipped) {
+                const rp = ds._rawPoints[ctx.dataIndex];
+                txt = `${tTxt}, ${fmtMeasurement(rp.flux_density)}${rp.flux_density_err != null ? ` ±${fmtMeasurement(rp.flux_density_err)}` : ''} ${rp.flux_density_unit} (AB —)`;
+              } else {
+                txt = absMag
+                  ? `${tTxt}, M=${p.y.toFixed(2)}`
+                  : `${tTxt}, ${fmtMeasurement(p.y)} mJy (AB ${mJyToMagAB(p.y).toFixed(2)})`;
+              }
+              if (!clipped && err != null && err > 0) txt += ` ±${absMag ? err.toFixed(2) : fmtMeasurement(err)}`;
+              if (clipped) txt += ' [原始值≤0，已截断]';
               if (ds._band) txt += ` · 波段: ${ds._band}`;
+              if (ds._isDiscard) txt += ` · ${t('已丢弃')}`;
               const tel = ds._telescope ? ds._telescope[ctx.dataIndex] : null;
               if (tel) txt += ` · 望远镜: ${tel}`;
               return txt;

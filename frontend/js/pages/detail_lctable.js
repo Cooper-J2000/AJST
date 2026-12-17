@@ -6,8 +6,9 @@ import {
   updateLightcurve, createLightcurves, deleteLightcurve, runExtinction,
 } from '../api.js';
 import { showLcUpload } from './lc_upload.js';
-import { esc, escAttr, fmtNum } from '../utils.js';
+import { esc, escAttr, fmtNum, fmtMeasurement } from '../utils.js';
 import { getFilterIdsSorted } from '../bands.js';
+import { t } from '../i18n/index.js';
 import { render, currentTid } from './detail.js';
 import { syncLcPoint, t0ToMJD } from './detail_lcchart.js';
 
@@ -67,8 +68,8 @@ export function lcRowHTML(pt) {
       <td class="lc-val" data-field="mjd" data-col="mjd">${fmtNum(pt.mjd, 5)}</td>
       <td class="lc-val" data-field="time_err" data-col="time_err">${fmtNum(pt.time_err, 1)}</td>
       <td class="lc-val" data-field="band" data-col="band">${esc(pt.band)}</td>
-      <td class="lc-val" data-field="flux_density" data-col="flux_density">${fmtNum(pt.flux_density, 3)}</td>
-      <td class="lc-val" data-field="flux_density_err" data-col="flux_density_err">${fmtNum(pt.flux_density_err, 3)}</td>
+      <td class="lc-val" data-field="flux_density" data-col="flux_density" title="${escAttr(pt.flux_density)}">${fmtMeasurement(pt.flux_density)}</td>
+      <td class="lc-val" data-field="flux_density_err" data-col="flux_density_err" title="${escAttr(pt.flux_density_err)}">${fmtMeasurement(pt.flux_density_err)}</td>
       <td class="lc-val" data-field="flux_density_unit" data-col="flux_density_unit">${esc(pt.flux_density_unit)}</td>
       <td class="lc-val" data-field="mag_system" data-col="mag_system">${esc(pt.mag_system) || '-'}</td>
       <td class="lc-val" data-field="gext_corr" data-col="gext_corr" title="Gext_corr：录入权威值是否已做银河系消光改正。Y=已改正（原文/来源已改正，本库不再计算）；N/空=未改正（点击改正后引擎产物写入右侧派生列，本列仍为 N）">${pt.gext_corr ? 'Y' : 'N'}</td>
@@ -76,9 +77,9 @@ export function lcRowHTML(pt) {
       <td class="lc-val" data-field="host_subtracted" data-col="host_subtracted" title="是否已扣除宿主星系流量">${pt.host_subtracted == null ? '-' : (pt.host_subtracted ? 'Y' : 'N')}</td>
       <td class="lc-val" data-field="gext_Alambda" data-col="gext_Alambda" title="A_λ 消光量（引擎改正产物，仅算过的行有值）">${fmtNum(pt.gext_Alambda, 4)}</td>
       <td class="lc-val lc-computed" data-field="mag_gextcor" data-col="mag_gextcor" title="银消改正后 AB 星等（引擎改正产物，仅算过的行有值）">${fmtNum(pt.mag_gextcor, 3)}</td>
-      <td class="lc-val lc-computed" data-field="mag_gextcor_err" data-col="mag_gextcor_err" title="银消改正后星等误差（引擎改正产物）">${fmtNum(pt.mag_gextcor_err, 3)}</td>
-      <td class="lc-val" data-field="flux_density_gextcor" data-col="flux_density_gextcor" title="银消改正后流量 mJy（引擎改正产物，仅算过的行有值）">${fmtNum(pt.flux_density_gextcor, 4)}</td>
-      <td class="lc-val" data-field="flux_density_gextcor_err" data-col="flux_density_gextcor_err" title="银消改正后流量误差（引擎改正产物）">${fmtNum(pt.flux_density_gextcor_err, 4)}</td>
+      <td class="lc-val lc-computed" data-field="mag_gextcor_err" data-col="mag_gextcor_err" title="银消改正后星等误差（引擎改正产物）；完整值 ${escAttr(pt.mag_gextcor_err)}">${fmtMeasurement(pt.mag_gextcor_err)}</td>
+      <td class="lc-val" data-field="flux_density_gextcor" data-col="flux_density_gextcor" title="银消改正后流量 mJy（引擎改正产物，仅算过的行有值）；完整值 ${escAttr(pt.flux_density_gextcor)}">${fmtMeasurement(pt.flux_density_gextcor)}</td>
+      <td class="lc-val" data-field="flux_density_gextcor_err" data-col="flux_density_gextcor_err" title="银消改正后流量误差（引擎改正产物）；完整值 ${escAttr(pt.flux_density_gextcor_err)}">${fmtMeasurement(pt.flux_density_gextcor_err)}</td>
       <td class="lc-val" data-field="weights" data-col="weights">${pt.weights != null ? fmtNum(pt.weights, 2) : '1.00'}</td>
       <td class="lc-val" data-field="discard" data-col="discard">${pt.discard ? 'Y' : 'N'}</td>
       <td class="lc-val" data-field="telescope" data-col="telescope" title="${escAttr(pt.telescope)}">${esc(pt.telescope) || '-'}</td>
@@ -324,6 +325,7 @@ window.lcEditSave = async (id) => {
   if (!row) return;
   const inputs = row.querySelectorAll('.lc-edit-input');
   const body = {};
+  let invalidNumeric = null;
   // 用户改了 time、但没手改 MJD 时省略 MJD 提交：源有 T0 时服务端会用 time 反算 MJD，
   // 从而不把 time 的改动压掉。无 T0（无法反算）或用户手改了 MJD 时照常提交。
   const timeEdited = !!row.querySelector('.lc-edit-input[data-field="time"][data-src="user"]');
@@ -338,11 +340,16 @@ window.lcEditSave = async (id) => {
     } else if (['upperlimit', 'gext_corr', 'discard'].includes(field)) {
       body[field] = val === 'true';
     } else if (['time', 'mjd', 'time_err', 'flux_density', 'flux_density_err', 'gext_Alambda', 'mag_gextcor', 'mag_gextcor_err', 'flux_density_gextcor', 'flux_density_gextcor_err', 'weights'].includes(field)) {
-      body[field] = val ? parseFloat(val) : null;
+      if (val && !Number.isFinite(Number(val))) invalidNumeric = val;
+      else body[field] = val ? Number(val) : null;
     } else {
       body[field] = val || null;
     }
   });
+  if (invalidNumeric) {
+    showToast(t(`数值格式无效: ${invalidNumeric}（支持科学计数法，如 2.72e-4）`), 'warning');
+    return;
+  }
   try {
     const updated = await updateLightcurve(id, body);
     showToast('已更新', 'success');
@@ -355,7 +362,7 @@ window.lcEditSave = async (id) => {
 // ─── 添加新光变记录 ───
 const LC_NEW_EDITABLE = new Set(['time','mjd','time_err','band','flux_density','flux_density_err','flux_density_unit','mag_system','gext_corr','upperlimit','host_subtracted','gext_Alambda','mag_gextcor','mag_gextcor_err','flux_density_gextcor','flux_density_gextcor_err','weights','discard','telescope','instrument','reference','comment']);
 // 单位下拉候选（对齐 bands.js toMJy/pointToMJy 支持的单位；magnitude 配合 mag_system 列）
-const LC_NEW_UNITS = ['mJy', 'uJy', 'Jy', 'cgs(erg/cm2/s/Hz)', 'erg/cm2/s/keV', 'magnitude'];
+const LC_NEW_UNITS = ['mJy', 'uJy', 'nJy', 'Jy', 'cgs(erg/cm2/s/Hz)', 'erg/cm2/s/keV', 'magnitude'];
 // 时间/时间误差乘积因子（提交时前端乘好以秒入库，time_unit 保持 's'）
 const LC_NEW_TFACS = [[1, '秒 x1'], [60, '分 x60'], [3600, '小时 x3600'], [86400, '天 x86400']];
 window.lcAddNewRow = () => {
@@ -486,7 +493,7 @@ window.lcNewTimeSync = (el) => {
   if (!timeEl || !mjdEl) return;
   if (ownField === 'time') {
     if (mjdEl.dataset.src === 'user') return;            // 用户手填的 MJD 优先，不覆盖
-    const v = parseFloat(timeEl.value);
+    const v = Number(timeEl.value);
     if (!isFinite(v)) return;
     const facEl = timeEl.closest('td')?.querySelector('.lc-new-tfac');
     const fac = facEl ? parseFloat(facEl.value) : 1;
@@ -495,7 +502,7 @@ window.lcNewTimeSync = (el) => {
     mjdEl.dataset.src = 'auto';
   } else {
     if (timeEl.dataset.src === 'user') return;           // 用户手填的 time 优先，不覆盖
-    const v = parseFloat(mjdEl.value);
+    const v = Number(mjdEl.value);
     if (!isFinite(v)) return;
     timeEl.value = String(Number(((v - _lcT0MJD) * 86400).toFixed(3)));
     timeEl.dataset.src = 'auto';
@@ -511,6 +518,7 @@ window.lcAddNewSave = async () => {
   if (!inputs.length) return;
   const body = { transient_id: currentTid };
   let missing = false;
+  let invalidNumeric = null;
   // MJD 输入非「用户手填」（空、或由 time 自动补算而来）时不提交：
   // 交由服务端按 time × 因子反算 MJD。这样用户手填的 time 始终是权威侧，
   // 「mjd 列优先级更高」只在用户确实手填了 MJD 时才生效。
@@ -532,13 +540,19 @@ window.lcAddNewSave = async () => {
       // 乘积因子换算：输入值 × 因子后以秒入库（time_unit 保持 's'）
       const facEl = inp.closest('td')?.querySelector('.lc-new-tfac');
       const fac = facEl ? parseFloat(facEl.value) : 1;
-      body[field] = val ? parseFloat(val) * (isFinite(fac) ? fac : 1) : null;
+      if (val && !Number.isFinite(Number(val))) invalidNumeric = val;
+      else body[field] = val ? Number(val) * (isFinite(fac) ? fac : 1) : null;
     } else if (['mjd', 'flux_density', 'flux_density_err', 'gext_Alambda', 'mag_gextcor', 'mag_gextcor_err', 'flux_density_gextcor', 'flux_density_gextcor_err', 'weights'].includes(field)) {
-      body[field] = val ? parseFloat(val) : null;
+      if (val && !Number.isFinite(Number(val))) invalidNumeric = val;
+      else body[field] = val ? Number(val) : null;
     } else {
       body[field] = val || null;
     }
   });
+  if (invalidNumeric) {
+    showToast(t(`数值格式无效: ${invalidNumeric}（支持科学计数法，如 2.72e-4）`), 'warning');
+    return;
+  }
   if (missing) { showToast('请填写 band / flux_density', 'warning'); return; }
   // time 与 MJD 至少填一个；两者都给了原样提交，服务端负责互算
   if (body.time == null && body.mjd == null) {

@@ -44,7 +44,8 @@ catadata/ 文件  ──etl.py（全量）/ --sync（增量）──▶ PostgreS
 ```
 
 - **平时数据库是权威**；网页端改动只写库、不回写文件（例外：光谱上传/删除）。
-- **发布前**：`python3 backend/etl.py --dump` 把库导出覆盖到 `catadata/` 再提交。
+- **发布前**：`python3 backend/etl.py --dump` 把库导出覆盖到 `catadata/` 再提交；只需回写指定源时用
+  `python3 backend/etl.py --dump --transient <id...>`，该模式不改 `filters.json`/`tags.json`，一致性检查仍覆盖全库。
 - **v2.30 起 dump 空值显式化**：info JSON 的规范字段键恒在，空值写 `null`（列表写 `[]`），
   不再省略键；导入端把「键缺失」与「null」等价处理。对外数据契约 = `catadata/SCHEMA.md`
   （配 `tools/validate.py` 零依赖校验器与 CI；贡献流程见 `catadata/CONTRIBUTING.md`，

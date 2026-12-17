@@ -207,7 +207,7 @@ async function loadLightcurveBands() {
     for (const p of (lcData.items || [])) {
       if (p.discard) continue;
       const conv = pointToMJy(p, true);
-      if (!conv || !(p.time > 0)) continue;
+      if (!conv || conv.clipped || !(p.time > 0)) continue;
       if (!_lcBands[p.band]) _lcBands[p.band] = [];
       // x 按当前基准计算；time/mjd 保留供基准切换后重算
       _lcBands[p.band].push({ x: _pointX(p), time: p.time, mjd: p.mjd ?? null, y: conv.y, err: conv.err, isUL: !!p.upperlimit, id: p.id });

@@ -106,7 +106,7 @@
 | `band` | VARCHAR(32) | 波段标识 |
 | `flux_density` | FLOAT | **原始值**（星等或流量密度，不强制转换） |
 | `flux_density_err` | FLOAT | 原始误差 |
-| `flux_density_unit` | VARCHAR(32) | 原始单位：`mag` / `mJy` / `uJy` / `Jy` / `cgs` |
+| `flux_density_unit` | VARCHAR(32) | 原始单位：`mag` / `mJy` / `uJy` / `nJy` / `Jy` / `cgs` |
 | `mag_system` | VARCHAR(8) | 原始星等系统：`AB` / `Vega` |
 | `gext_corr` | BOOLEAN | **只标记录入权威数值（flux_density 列）是否已做银河消光改正**（v2.40 起重定义）：`true`=录入值已改正（原文/来源已改正，本库**永不**对其计算改正，派生列恒空，须有 reference/comment 留证）；`false`=录入值未改正。与引擎是否算过无关——「算过」由派生列是否存在体现 |
 | `upperlimit` | BOOLEAN | 是否为上限 |
@@ -232,6 +232,9 @@ python3 etl.py --transient EP240315a GRB000131A
 # 数据库 → 文件回写（纯导出，不动任何文件；导出后报告孤儿文件/陈旧 CSV）
 python3 etl.py --dump
 
+# 只回写指定源的 info/lc；不改 filters.json/tags.json，一致性检查仍覆盖全库
+python3 etl.py --dump --transient EP240315a GRB000131A
+
 # 导出 + 清理孤儿文件与陈旧 CSV（移到 backups/dump_prune_<时间>/，可逆）
 python3 etl.py --dump --prune
 ```
@@ -266,7 +269,7 @@ d, day(s)         → ×86400
 **流量/星等 → 保留原始值与原始单位（v2.1 起不再强制转 mJy）**
 
 `flux_density` / `flux_density_err` / `flux_density_unit` 按 CSV 原样入库
-（`mag` / `mJy` / `uJy` / `Jy` / `cgs`），星等系统记入 `mag_system`。
+（`mag` / `mJy` / `uJy` / `nJy` / `Jy` / `cgs`），星等系统记入 `mag_system`。
 统一为 mJy 的工作在**银河系消光改正**时完成，结果写入
 `flux_density_gextcor` / `flux_density_gextcor_err`（单位固定 mJy），
 供余辉拟合等下游功能直接使用。
@@ -389,7 +392,7 @@ time,time_err,time_unit,mjd,band,flux_density,flux_density_err,flux_density_unit
 | PUT | `/api/transients/<id>` | 更新基本信息（`ra`/`dec` 同上支持时分秒） | 管理员 |
 | DELETE | `/api/transients/<id>` | 删除事件（级联删除） | 管理员 |
 | GET | `/api/lightcurves?transient_id=<tid>` | 光变数据列表（可选 `band` / `telescope` 过滤，`sort` / `order` 排序，`page` / `per_page` 分页） | 否 |
-| POST | `/api/lightcurves/batch` | 批量新增光变点（自动记录 `source`=当前账户） | 登录 |
+| POST | `/api/lightcurves/batch` | 批量新增光变点（自动记录 `source`=当前账户；科学字段完全一致的记录幂等跳过，响应含 `skipped_duplicates`） | 登录 |
 | POST | `/api/lightcurves/fit_model` | 时变函数拟合（pl/bpl/sbpl/fred + tb 预设范围 + 多起点最小二乘与 emcee 后验，返回 param_cov/samples，不落库，见 §8.19） | 否 |
 | PUT | `/api/lightcurves/<id>` | 更新单个光变点（普通用户可改自己录入的记录，即 `source`=本账户；他人记录仅可改 `discard` 扣点） | 登录 |
 | DELETE | `/api/lightcurves/<id>` | 删除单个光变点 | 管理员 |
@@ -1053,8 +1056,8 @@ curl http://localhost:27101/api/auth/status
 | 标签 | 内容 |
 |---|---|
 | 概览 | 基本信息表、子标签、Aladin Lite 天球图 |
-| 光变曲线 | Chart.js 多波段光变曲线，Y 轴切换 mJy/绝对星等，X 轴切换线性/对数，顶部 day/MJD 副轴，静止系选项，误差棒显示开关（勾选时有 time_err 的探测点同绘水平时间误差棒），数据点 tooltip 含波段与望远镜（v2.20），波段勾选面板（全选/全不选），原始/银消改正数据切换，经验函数拟合叠加（pl/bpl/sbpl/fred，结果显示每参数 ±1σ 与 1σ 置信带，v2.20 起置信带由 emcee 后验样本分位给出），「复制光变图」按钮（PNG 复制到剪贴板，剪贴板不可用时回退下载；v2.38 起出图全英文、matplotlib 角落图例、固定浅色白底不受主题影响），「显示当前时刻」红色竖虚线开关（默认关，无 T0 禁用），时间轴刻度科学计数法，缩放/重置/导出 |
-| 数据表 | 全部 24 列光变数据（含银消后 AB 星等及误差、来源 source、存入/修改时间），支持行内编辑 + 添加记录（v2.20 起添加后自动滚动到底部新行） + 多选批量删除 + 上传数据表（CSV 列映射导入）+ 单点银消改正（删除/银消仅管理员；行内编辑管理员任意记录、普通用户仅自己录入的记录（source=本账户），其余记录可扣点）；「列显示」面板勾选要展示的列（localStorage 持久化，默认紧凑子集：时间/时间误差/波段/流量/误差/单位/星等系统/银消/上限/银消量/望远镜/仪器/引用/备注；仅影响页面显示，导出 CSV 始终为服务端全列完整版）；首列勾选框标记行 → 整行橙色高亮（仅前端定位用，不写库），表头复选框可全标/全清；「添加记录」表单：波段可输入+下拉建议（滤光片 id 按波长排序+本源已有波段）、单位下拉（mJy/uJy/Jy/cgs/keV 系/mag）、时间与时间误差各配乘积因子下拉（×86400/×3600/×60/×1，前端换算为秒入库），改 time 的因子即按「time×新因子」重算联动 MJD（v2.35）；time↔MJD 联动（源有 T0 时）：填一侧、另一侧在失焦/改因子时补算，用户手填的一侧永不被覆盖；用户手填 time 时请求体**不带**自动补算出的 MJD（交服务端按 time×因子反算）⇒「MJD 列权威」仅当用户手填 MJD 才生效（v2.35 修正「半截输入定格 MJD」「改因子不换算」两缺陷）；「复制新增」（v2.38，编辑列按钮）：选中已有行一键复制其全部字段值预填进新增行（time/time_err 以秒预填且因子复位 ×1；预填值不带 data-src="user"，保存时未手改的 MJD 仍按 time 反算，与既有联动规则一致），只需改少数格子即可录入相似数据；添加记录后停留在数据表页（批量删除等整页刷新同样不再跳回概览） |
+| 光变曲线 | Chart.js 多波段光变曲线，Y 轴切换 mJy/绝对星等，X 轴切换线性/对数，顶部 day/MJD 副轴，静止系选项，误差棒显示开关（勾选时有 time_err 的探测点同绘水平时间误差棒），数据点 tooltip 含波段与望远镜（v2.20），波段勾选面板（全选/全不选）、上限点开关与丢弃点开关（丢弃点默认隐藏，勾选后以灰色叉号/倒三角显示且不参与拟合），原始/银消改正数据切换，经验函数拟合叠加（pl/bpl/sbpl/fred，结果显示每参数 ±1σ 与 1σ 置信带，v2.20 起置信带由 emcee 后验样本分位给出），「复制光变图」按钮（PNG 复制到剪贴板，剪贴板不可用时回退下载；v2.38 起出图全英文、matplotlib 角落图例、固定浅色白底不受主题影响），「显示当前时刻」红色竖虚线开关（默认关，无 T0 禁用），时间轴刻度科学计数法，缩放/重置/导出 |
+| 数据表 | 全部 24 列光变数据（含银消后 AB 星等及误差、来源 source、存入/修改时间），支持行内编辑 + 添加记录（v2.20 起添加后自动滚动到底部新行） + 多选批量删除 + 上传数据表（CSV 列映射导入）+ 单点银消改正（删除/银消仅管理员；行内编辑管理员任意记录、普通用户仅自己录入的记录（source=本账户），其余记录可扣点）；「列显示」面板勾选要展示的列（localStorage 持久化，默认紧凑子集：时间/时间误差/波段/流量/误差/单位/星等系统/银消/上限/银消量/望远镜/仪器/引用/备注；仅影响页面显示，导出 CSV 始终为服务端全列完整版；流量与误差按三位有效数字自适应显示，0<|v|<0.01 或 |v|≥1e4 时用科学计数法，单元格 title 保留完整原值；录入支持科学计数法并拒绝非有限值）；首列勾选框标记行 → 整行橙色高亮（仅前端定位用，不写库），表头复选框可全标/全清；「添加记录」表单：波段可输入+下拉建议（滤光片 id 按波长排序+本源已有波段）、单位下拉（mJy/uJy/nJy/Jy/cgs/keV 系/mag）、时间与时间误差各配乘积因子下拉（×86400/×3600/×60/×1，前端换算为秒入库），改 time 的因子即按「time×新因子」重算联动 MJD（v2.35）；time↔MJD 联动（源有 T0 时）：填一侧、另一侧在失焦/改因子时补算，用户手填的一侧永不被覆盖；用户手填 time 时请求体**不带**自动补算出的 MJD（交服务端按 time×因子反算）⇒「MJD 列权威」仅当用户手填 MJD 才生效（v2.35 修正「半截输入定格 MJD」「改因子不换算」两缺陷）；「复制新增」（v2.38，编辑列按钮）：选中已有行一键复制其全部字段值预填进新增行（time/time_err 以秒预填且因子复位 ×1；预填值不带 data-src="user"，保存时未手改的 MJD 仍按 time 反算，与既有联动规则一致），只需改少数格子即可录入相似数据；添加记录后停留在数据表页（批量删除等整页刷新同样不再跳回概览） |
 | 余辉拟合 | VegasAfterglow 正向激波拟合：配置/提交任务/状态轮询/结果展示（见 §8.14） |
 | 光谱数据 | 光谱列表（多选对比/逐条偏移/删除）+ 波长-流量图；观测者系横轴 + 有红移时静止系副轴（λ/(1+z)，逐帧同步）；绝对/相对流量模式（相对模式按中值归一+用户偏移）；误差条可开关；**横纵轴各自可切线性/对数**（对数 Y 自动滤除非正流量点）；坐标范围设置（数字输入 xmin/xmax/ymin/ymax + 图上拖拽框选缩放 + 恢复默认）；TNS 风格谱线标记面板（30 组常见谱线 H/He/C/N/O/…+自定义波长+Tellurics+星系线+WR 线，逐组 z 与 v_exp 可调，λ=λ₀(1+z)(1−v/c)，详见 §6.5）；上传光谱（登录后）；每行下载按钮（`/api/spectra/<id>/download`，公开）；v2.19 起列表按父子分组展示银消改正二级谱（子行缩进+「银消改正」徽标，父子独立勾选绘图；v2.20 起登录用户即可对父行执行/覆盖银消改正，见 §8.28） |
 | 余辉SED分析（开发中） | 预留 |
@@ -1092,7 +1095,7 @@ frontend/
     ├── i18n/                 # 中英文运行时与生成词典（index.js / translations.js）
     ├── spec_lines.js         # TNS 风格谱线标记：谱线组数据 + Chart.js 标记插件 + 面板 HTML（v2.7）
     ├── coords.js             # 坐标解析（度 ⇄ 时分秒，含单值 sexagesimal）+ 输入即时提示（v2.14，见 §8.22；GCN 工具共用）
-    ├── bands.js              # 波段工具：频率排序/光谱色阶/AB↔mJy/滤波器缓存（v2.14 起各图表共用）；toMJy/pointToMJy 为流量单位换算唯一实现（2026-09-12 收敛；未知单位返回 null 弃点 + console.warn，y≤0 在 log 轴截断至 1e-13 并在 tooltip 标注，绝对星等模式不绘制截断点）
+    ├── bands.js              # 波段工具：频率排序/光谱色阶/AB↔mJy/滤波器缓存（v2.14 起各图表共用）；toMJy/pointToMJy 为流量单位换算唯一实现（2026-09-12 收敛；未知单位返回 null 弃点 + console.warn；y≤0 在 log 轴以 clipped 标记截断，tooltip 显示原始带符号量而不反算 AB，截断点不进入坐标范围或拟合，绝对星等模式不绘制）
     ├── digitizer_core.js     # 抠图取数核心算法（标定变换/Lab 颜色/掩膜/描线/连通域，v2.11）
     └── pages/
         ├── home.js           # 主页（瑞士排版：标题/文案/基础统计/事实行/标签分布/入口；事件日历挂载点）
@@ -1690,7 +1693,7 @@ fs_inject + powerlaw_wing 8 种，可用 216 种，每种组合的先验模板�
 
 - 优先取引擎改正产物（`flux_density_gextcor` 非空即用，缺省时回退 `mag_gextcor`，与 `gext_corr` 无关，
   v2.40 起 flag 只描述录入权威值）；`gext_corr=true` 时原始列本身就是已改正权威值；否则按原始值换算——AB 零点 `mag = 16.4 - 2.5·log10(f_mJy)`，Vega 系统先加 `vega2ab` 转 AB
-- 流量支持 mJy/uJy/Jy/cgs 与 `erg/cm2/s/keV`（后者乘 h=4.135667696e-18 keV·s 转 Fν）；
+- 流量支持 mJy/uJy/nJy/Jy/cgs 与 `erg/cm2/s/keV`（后者乘 h=4.135667696e-18 keV·s 转 Fν）；
   仅光学/紫外/红外窗口（1000 Å–1 mm）的未改正点触发银消警告，射电/X 射线不做尘埃改正也不误报
 - 频率按 `filters.wavelength` 由 Å 转 Hz（ν = c/λ）；不在 filters 表的波段尝试从波段名
   解析——射电频率标注（`'4.8GHz'` / `'250MHz'` 等，Hz–THz）直接换算，X 射线光子能量标注
@@ -1757,14 +1760,15 @@ TNS 对象网页执行同步：
 服务端流程：鉴权 → 解析源（名称/别名精确或锥形取最近，`resolved` 回显）→ t0 检查
 → 逐点处理（MJD→触发后秒数；星等存 `flux_density` + `flux_density_unit='mag'`；
 `band` 小写归一化 + 常见变体匹配 filters 表，查不到照收仅 warning；
-同 `(transient_id, band)` 桶内 `|Δt| < max(10s, 1e-4·|t|)` 且 `|Δmag| < 0.03`
-判重跳过——上限点只比时间；单事务，任一点校验失败整批回滚）→
+同波段内仅当时间、数值、单位、设备、仪器、文献等科学字段完全一致时幂等跳过；
+同一 MJD 但科学字段不一致时整批回滚并返回 409 + `conflicts`，不按时间容差自动合并；
+单事务，任一点校验失败整批回滚）→
 对每个新插入点调 `extinction.recompute_point`（异常仅记 warning 不回滚）。
 `create_if_missing` 新建的源自动写 `extra_data.ingest_source='stdweb'`。
 
 - 响应：`{transient_id, created_transient, resolved, inserted, skipped_duplicates, warnings, points}`
 - 错误码（JSON `{"error": ...}`）：400 参数/校验错误；401 token 错误；404 源未找到；
-  422 源缺 t0（不做隐式猜测）；503 ingest 未启用
+  409 同 MJD 的测量字段冲突（附 `conflicts`，整批回滚）；422 源缺 t0（不做隐式猜测）；503 ingest 未启用
 - token 配置：写入 `~/.config/ajst.env`（`chmod 600`），由单元文件的
   `EnvironmentFile=-%h/.config/ajst.env` 注入，重启服务生效（与 `AJST_CATALOG_PASSWORD`
   同机制，见 §7.1/§7.2）。**只写 `~/.bashrc` 对服务无效**（systemd 不读 shell 配置）
@@ -1837,7 +1841,7 @@ TNS 对象网页执行同步：
   **数据类型二选一**：
   - *光变点*（lightcurves 表）：X 轴格式选相对时间 s/m/h/d（换算秒）或 MJD（用源 t0 换算
     `(mjd−t0_mjd)×86400`，源无 t0 禁止）；每个数据集单独指定 band（必填）、Y 类型
-    （星等 AB/Vega 或 mJy/uJy/Jy/cgs）、上限开关；公共字段 reference/telescope/instrument/comment
+    （星等 AB/Vega 或 mJy/uJy/nJy/Jy/cgs）、上限开关；公共字段 reference/telescope/instrument/comment
     （**comment 缺省自动填 "Digitizer"**）；落库点 `extra_data.digitizer=true` 标记来源
   - *光谱*（spectra 表，走 `POST /api/spectra/upload`）：每个数据集 = 一条光谱（可命名文件名，
     源内唯一）；X 轴单位 Å/nm/μm 统一转 Å（观测者系）；流量类型绝对/归一化/**AB 星等**/

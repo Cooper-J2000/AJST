@@ -1149,6 +1149,7 @@ function renderDsMap() {
         <option value="mag_Vega">星等 Vega</option>
         <option value="mJy">mJy</option>
         <option value="uJy">uJy</option>
+        <option value="nJy">nJy</option>
         <option value="Jy">Jy</option>
         <option value="cgs(erg/cm2/s/Hz)">cgs</option>
       </select>

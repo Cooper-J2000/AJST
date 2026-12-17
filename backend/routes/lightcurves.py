@@ -2,6 +2,7 @@
 from flask import Blueprint, request, jsonify, session
 from app import get_session, require_auth, require_admin, current_username
 from models import Lightcurve, Transient, t0_to_mjd
+import math
 import extinction
 
 lightcurves_bp = Blueprint('lightcurves', __name__)
@@ -9,6 +10,24 @@ lightcurves_bp = Blueprint('lightcurves', __name__)
 # Sortable columns (a whitelist)
 LC_SORTABLE = {'id', 'time', 'mjd', 'time_err', 'band', 'flux_density', 'flux_density_err',
                'telescope', 'instrument', 'created_at', 'updated_at'}
+
+
+def _lc_exact_key(lc):
+    key = []
+    for field in (
+            'transient_id', 'time', 'time_err', 'time_unit', 'mjd', 'band',
+            'flux_density', 'flux_density_err', 'flux_density_unit', 'mag_system',
+            'gext_corr', 'upperlimit', 'host_subtracted', 'weights', 'discard',
+            'telescope', 'instrument', 'reference'):
+        value = getattr(lc, field, None)
+        if field in ('gext_corr', 'upperlimit', 'host_subtracted', 'discard') and value is None:
+            value = False
+        elif field == 'weights' and value is None:
+            value = 1.0
+        elif field == 'time_unit' and value is None:
+            value = 's'
+        key.append(value)
+    return tuple(key)
 
 
 def _t0_mjd_of(sess, tid, cache):
@@ -19,11 +38,21 @@ def _t0_mjd_of(sess, tid, cache):
     return cache[tid]
 
 
+def _finite_float(value, field):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'{field} must be a finite number') from None
+    if not math.isfinite(number):
+        raise ValueError(f'{field} must be a finite number')
+    return number
+
+
 def _sync_time_mjd(t0_mjd, lc, body, creating=False):
     'Write linkage between time (seconds relative to T0, cached column) and mjd (authoritative time): - mjd given explicitly: record it; if the source has T0, recompute time from mjd, otherwise time keeps its original value/stays empty (allowing mjd-only ingestion with time left NULL — such points can only be plotted under a custom reference epoch). - only time given: if the source has T0, recompute mjd from time; otherwise set mjd to None. - neither given (new rows only): error.'
     if 'mjd' in body:
         v = body.get('mjd')
-        lc.mjd = None if v in (None, '') else float(v)
+        lc.mjd = None if v in (None, '') else _finite_float(v, 'mjd')
         if lc.mjd is not None and t0_mjd is not None:
             lc.time = (lc.mjd - t0_mjd) * 86400.0
     elif 'time' in body and lc.time is not None:
@@ -378,20 +407,31 @@ def batch_create():
     sess = get_session()
     try:
         records = []
+        skipped = 0
         t0_cache = {}
+        existing_cache = {}
         for item in body:
             if 'transient_id' not in item:
                 return {'error': 'transient_id is required for each item'}, 400
-            lc = Lightcurve(transient_id=item['transient_id'])
+            tid = item['transient_id']
+            if tid not in existing_cache:
+                existing_cache[tid] = sess.query(Lightcurve).filter(
+                    Lightcurve.transient_id == tid).all()
+            lc = Lightcurve(transient_id=tid)
             _apply_lc_fields(lc, item)
             # The time/mjd linkage (MJD is the authoritative time; time is recomputed from T0 or triggers an mjd recompute)
-            _sync_time_mjd(_t0_mjd_of(sess, item['transient_id'], t0_cache),
+            _sync_time_mjd(_t0_mjd_of(sess, tid, t0_cache),
                            lc, item, creating=True)
+            if any(_lc_exact_key(old) == _lc_exact_key(lc) for old in existing_cache[tid]):
+                skipped += 1
+                continue
             lc.source = current_username()  # Web entry: the submitting account is auto-recorded
             sess.add(lc)
+            existing_cache[tid].append(lc)
             records.append(lc)
         sess.commit()
-        return jsonify({'created': len(records), 'items': [r.to_dict() for r in records]}), 201
+        return jsonify({'created': len(records), 'skipped_duplicates': skipped,
+                        'items': [r.to_dict() for r in records]}), 201
     except Exception as e:
         sess.rollback()
         return {'error': str(e)}, 400
@@ -490,7 +530,7 @@ def _apply_lc_fields(lc, body):
                 if field in LC_NULLABLE_FLOATS:
                     setattr(lc, field, None)
             else:
-                setattr(lc, field, float(v))
+                setattr(lc, field, _finite_float(v, field))
     for field in LC_REQUIRED_STRS + LC_NULLABLE_STRS:
         if field in body:
             v = body[field]
